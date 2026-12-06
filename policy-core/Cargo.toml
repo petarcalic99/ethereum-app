@@ -1,0 +1,14 @@
+[package]
+name = "policy-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Spending policy for the dabao Ethereum signer: pure, no_std, no dependencies"
+
+[workspace]
+
+[dependencies]
+
+# Overflow must fail, never wrap: the Lean model (Aeneas) treats overflow as failure.
+[profile.release]
+overflow-checks = true
