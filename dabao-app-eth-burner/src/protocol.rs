@@ -20,9 +20,18 @@ const KEY_ADDRESS: u64 = 3;
 const KEY_CHAIN_CODE: u64 = 4;
 const KEY_VERSION: u64 = 5;
 const KEY_MESSAGE: u64 = 6;
+const KEY_POLICY: u64 = 7;
+const KEY_EPOCH: u64 = 8;
+const KEY_SPENT: u64 = 9;
+const KEY_WHITELISTED: u64 = 10;
+const KEY_LOCKED: u64 = 11;
 
 const CMD_GET_ADDRESS: u64 = 1;
 const CMD_GET_VERSION: u64 = 2;
+const CMD_SET_POLICY: u64 = 3;
+const CMD_REFILL_BUDGET: u64 = 4;
+const CMD_GET_POLICY: u64 = 5;
+const CMD_SET_WHITELISTED: u64 = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorCode {
@@ -33,12 +42,19 @@ pub enum ErrorCode {
     Internal = 5,
     /// The device is not set up, or was reset after too many wrong PINs.
     NotReady = 6,
+    /// The spending policy refused the request; the message names the reason.
+    PolicyRefused = 7,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     GetAddress(DerivationPath),
     GetVersion,
+    /// A policy blob (CBOR config), applied after a long press.
+    SetPolicy(Vec<u8>),
+    RefillBudget,
+    GetPolicy,
+    SetWhitelisted([u8; 20]),
 }
 
 /// `length || type || message`.
@@ -98,6 +114,16 @@ pub fn decode_request(message: &[u8]) -> Result<Request, ErrorCode> {
             Ok(Request::GetAddress(path))
         }
         Some(CMD_GET_VERSION) => Ok(Request::GetVersion),
+        Some(CMD_SET_POLICY) => match get(&map, KEY_POLICY) {
+            Some(Value::Bytes(b)) => Ok(Request::SetPolicy(b.clone())),
+            _ => Err(ErrorCode::InvalidRequest),
+        },
+        Some(CMD_REFILL_BUDGET) => Ok(Request::RefillBudget),
+        Some(CMD_GET_POLICY) => Ok(Request::GetPolicy),
+        Some(CMD_SET_WHITELISTED) => match get(&map, KEY_WHITELISTED) {
+            Some(Value::Bytes(b)) => b.as_slice().try_into().map(Request::SetWhitelisted).map_err(|_| ErrorCode::InvalidRequest),
+            _ => Err(ErrorCode::InvalidRequest),
+        },
         Some(_) => Err(ErrorCode::Unsupported),
         None => Err(ErrorCode::InvalidRequest),
     }
@@ -120,6 +146,31 @@ pub fn address_response(public_key: &[u8; 65], address: &str, chain_code: &[u8; 
 
 pub fn version_response(version: &str) -> Vec<u8> {
     encode(vec![(int(KEY_STATUS), int(0)), (int(KEY_VERSION), Value::Text(version.into()))])
+}
+
+pub fn ok_response() -> Vec<u8> {
+    encode(vec![(int(KEY_STATUS), int(0))])
+}
+
+/// get-policy: what is stored, each part only if present.
+pub fn policy_response(
+    blob: Option<&[u8]>,
+    epoch: u32,
+    locked: bool,
+    spent: Option<&[u32]>,
+    whitelisted: Option<&[u8; 20]>,
+) -> Vec<u8> {
+    let mut e = vec![(int(KEY_STATUS), int(0)), (int(KEY_EPOCH), int(epoch as u64)), (int(KEY_LOCKED), Value::Bool(locked))];
+    if let Some(b) = blob {
+        e.push((int(KEY_POLICY), Value::Bytes(b.to_vec())));
+    }
+    if let Some(s) = spent {
+        e.push((int(KEY_SPENT), Value::Array(s.iter().map(|&u| int(u as u64)).collect())));
+    }
+    if let Some(w) = whitelisted {
+        e.push((int(KEY_WHITELISTED), Value::Bytes(w.to_vec())));
+    }
+    encode(e)
 }
 
 pub fn error_response(code: ErrorCode, message: &str) -> Vec<u8> {

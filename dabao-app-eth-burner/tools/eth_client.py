@@ -8,6 +8,10 @@
     eth_client.py [--tcp HOST:PORT | --hid] sign-typed-data [mail | group | FILE.json] [--path ..] [--expect 0x..]
     eth_client.py [--tcp HOST:PORT | --hid] sign-message [TEXT | siwe | 0xHEX] [--path ..] [--expect 0x..]
     eth_client.py calldata-digest 0x...
+    eth_client.py [--tcp HOST:PORT | --hid] get-policy
+    eth_client.py [--tcp HOST:PORT | --hid] set-policy FILE.json      (long press)
+    eth_client.py [--tcp HOST:PORT | --hid] refill-budget              (long press)
+    eth_client.py [--tcp HOST:PORT | --hid] set-whitelisted 0xADDR     (long press, once)
 
 sign-tx sends an ERC-4527 eth-sign-request (EIP-1559 by default, or legacy
 EIP-155), decodes the eth-signature and recovers the signer from it with an
@@ -24,7 +28,9 @@ import ethlib  # noqa: E402
 
 TYPE_ERC4527 = 0x01
 TYPE_CUSTOM = 0x02
-ERRORS = {1: "user-rejected", 2: "invalid-request", 3: "unsupported", 4: "busy", 5: "internal", 6: "not-ready"}
+ERRORS = {1: "user-rejected", 2: "invalid-request", 3: "unsupported", 4: "busy", 5: "internal", 6: "not-ready",
+          7: "policy-refused"}
+LAST_ERROR = None  # (code, message) of the last error-response
 
 # ---------------------------------------------------------------- CBOR (subset)
 def _head(major, n):
@@ -37,6 +43,7 @@ class Tag:
     def __init__(self, tag, value): self.tag, self.value = tag, value
 
 def cbor_encode(v):
+    if v is None: return b"\xf6"
     if isinstance(v, bool): return b"\xf5" if v else b"\xf4"
     if isinstance(v, int): return _head(0, v) if v >= 0 else _head(1, -1 - v)
     if isinstance(v, bytes): return _head(2, len(v)) + v
@@ -114,11 +121,14 @@ def request(t, msg):
 
 def check(body):
     """Decode a reply body; print and return None on an error-response."""
+    global LAST_ERROR
     resp, _ = cbor_decode(body[1:])
     if body[0] == TYPE_CUSTOM and resp.get(1) != 0:
         code = resp.get(1)
+        LAST_ERROR = (code, resp.get(6, ""))
         print(f"error {code} ({ERRORS.get(code, '?')}): {resp.get(6, '')}")
         return None
+    LAST_ERROR = None
     return resp
 
 def hexarg(s):
@@ -128,11 +138,12 @@ def sign_tx(t, a):
     to, data = hexarg(a.to), hexarg(a.data)
     if a.legacy:
         # EIP-155 unsigned legacy: rlp([nonce, gasPrice, gas, to, value, data, chainId, 0, 0])
-        sign_data = ethlib.rlp([a.nonce, 20 * 10**9, a.gas, to, a.value_wei, data, a.chain_id, 0, 0])
+        sign_data = ethlib.rlp([a.nonce, a.max_fee_gwei * 10**9, a.gas, to, a.value_wei, data, a.chain_id, 0, 0])
         data_type = 1
     else:
         # EIP-1559: 0x02 || rlp([chainId, nonce, maxPriorityFee, maxFee, gas, to, value, data, accessList])
-        sign_data = b"\x02" + ethlib.rlp([a.chain_id, a.nonce, 10**9, 20 * 10**9, a.gas, to, a.value_wei, data, []])
+        sign_data = b"\x02" + ethlib.rlp([a.chain_id, a.nonce, 10**9, a.max_fee_gwei * 10**9, a.gas, to, a.value_wei,
+                                          data, []])
         data_type = 4
     request_id = os.urandom(16)
     req = {1: Tag(37, request_id), 2: sign_data, 3: data_type, 4: a.chain_id, 5: keypath(a.path), 7: "eth_client"}
@@ -225,12 +236,41 @@ def sign_message(t, a):
         print("MISMATCH: expected", a.expect); return None
     return resp
 
+# ---------------------------------------------------------------- policy
+def amount(n): return n.to_bytes(16, "big").lstrip(b"\0")
+
+def policy_blob(p):
+    """JSON policy -> the CBOR blob of protocol.cddl (amounts in base units)."""
+    asset = lambda r: [hexarg(r["token"]) if r.get("token") else None, amount(int(r["unit"])),
+                       amount(int(r["per_tx_cap"])), int(r["budget_units"]), amount(int(r["button_cap"]))]
+    return cbor_encode({1: p["chain_id"], 2: [asset(r) for r in p["assets"]],
+                        3: [hexarg(x) for x in p["recipients"]], 4: [hexarg(x) for x in p["spenders"]],
+                        5: amount(int(p["max_fee"])), 6: bool(p["button_enabled"])})
+
+def policy_json(blob):
+    m, _ = cbor_decode(blob)
+    num = lambda b: int.from_bytes(b, "big")
+    return {"chain_id": m[1], "max_fee": num(m[5]), "button_enabled": m[6],
+            "assets": [{"token": "0x" + t.hex() if t else None, "unit": num(u), "per_tx_cap": num(c),
+                        "budget_units": b, "button_cap": num(x)} for t, u, c, b, x in m[2]],
+            "recipients": ["0x" + x.hex() for x in m[3]], "spenders": ["0x" + x.hex() for x in m[4]]}
+
+def get_policy(t):
+    r = request(t, {1: 5})
+    if r:
+        print("epoch      ", r[8], "(locked)" if r[11] else "")
+        if 10 in r: print("whitelisted", ethlib.checksum(r[10]))
+        if 9 in r: print("spent units", r[9])
+        if 7 in r: print(json.dumps(policy_json(r[7]), indent=2))
+    return r
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tcp", default="127.0.0.1:7600")
     ap.add_argument("--hid", action="store_true")
     ap.add_argument("command", choices=["get-version", "get-address", "sign-tx", "sign-typed-data", "sign-message",
-                                         "calldata-digest"])
+                                         "calldata-digest", "get-policy", "set-policy", "refill-budget",
+                                         "set-whitelisted"])
     ap.add_argument("arg", nargs="?", help="path for get-address, calldata for calldata-digest, "
                     "typed data for sign-typed-data (mail, group or a JSON file), "
                     "message for sign-message (text, siwe or 0x-hex)")
@@ -242,6 +282,7 @@ def main():
     ap.add_argument("--to", default="0x4675C7e5BaAFBFFbca748158bEcBA61ef3b0a263")
     ap.add_argument("--value-wei", type=int, default=10**16)
     ap.add_argument("--data", default="")
+    ap.add_argument("--max-fee-gwei", type=int, default=20)
     ap.add_argument("--address", help="declared signer address in the request (key 6)")
     ap.add_argument("--expect", help="address the recovered signer must equal")
     a = ap.parse_args()
@@ -258,6 +299,14 @@ def main():
             print("public key", r[2].hex())
             print("address   ", r[3])
             print("chain code", r[4].hex())
+    elif a.command == "get-policy":
+        r = get_policy(t)
+    elif a.command == "set-policy":
+        print("hold the button for 3 s"); r = request(t, {1: 3, 7: policy_blob(json.load(open(a.arg)))})
+    elif a.command == "refill-budget":
+        print("hold the button for 3 s"); r = request(t, {1: 4})
+    elif a.command == "set-whitelisted":
+        print("hold the button for 3 s"); r = request(t, {1: 6, 10: hexarg(a.arg)})
     elif a.command == "sign-message":
         r = sign_message(t, a)
     elif a.command == "sign-typed-data":
