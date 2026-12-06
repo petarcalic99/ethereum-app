@@ -1,22 +1,45 @@
-//! Ethereum burner signer for the dabao (no screen, no PIN).
+//! Ethereum policy signer for the dabao (no screen, no PIN).
 //!
 //! The host talks to it over USB HID (a single vendor-defined interface) or,
-//! in the emulator, a TCP socket; see `protocol.cddl`. Every request is
-//! answered at once: nothing is shown and nothing is confirmed. A random seed is created on the first boot
-//! from the chip TRNG and kept in the keystore's application slots; it is never
-//! shown, so the funds on a burner can't be recovered elsewhere.
+//! in the emulator, a TCP socket; see `protocol.cddl`. A random seed is created
+//! on the first boot from the chip TRNG and kept in the keystore's application
+//! slots; it is never shown.
 //!
-//! Anyone with access to the USB port can sign anything with this key: use it
-//! for test networks and small amounts only.
-#[allow(dead_code)] // error codes and helpers the burner doesn't use
+//! Every sign request goes through the spending policy (`policy-core`): small
+//! payments within the budget are signed at once and charged to one-way
+//! counters first, others wait for a button press, and the rest are refused.
+//! Changing the policy, refilling the budget and setting the whitelisted
+//! address need a long press.
+mod hw;
+mod policy;
+#[allow(dead_code)] // error codes and helpers the signer doesn't use
 mod protocol;
 mod transport;
 
+use std::time::{Duration, Instant};
+
+use hw::{Button, Counters};
+use policy_core::Decision;
 use protocol::{ErrorCode, Request, TYPE_CUSTOM, TYPE_ERC4527};
 use sha2::{Digest, Sha256};
-use signer_core::DerivationPath;
+use signer_core::{DerivationPath, MessageKind};
 use signer_signing::PublicNode;
 use zeroize::Zeroizing;
+
+/// A press: held at least the debounce time.
+const PRESS: Duration = Duration::from_millis(50);
+/// Config changes need a long press, so a press meant for a signature can't approve one.
+const LONG_PRESS: Duration = Duration::from_secs(3);
+
+/// How long a request waits for the button: 30 s (the emulator can shorten it
+/// with `ETH_BURNER_BUTTON_TIMEOUT_MS`, for tests).
+fn button_timeout() -> Duration {
+    #[cfg(not(target_os = "xous"))]
+    if let Some(ms) = std::env::var("ETH_BURNER_BUTTON_TIMEOUT_MS").ok().and_then(|v| v.parse().ok()) {
+        return Duration::from_millis(ms);
+    }
+    Duration::from_secs(30)
+}
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -88,7 +111,7 @@ mod store {
     }
 
     /// Emulator: a host file, `ETH_BURNER_SEED` or `target/eth-burner-seed.bin`
-    /// in this crate. Not secret.
+    /// in this crate, slot `i` at offset `32 * i`. Not secret.
     #[cfg(not(target_os = "xous"))]
     pub struct HostFile(std::path::PathBuf);
 
@@ -106,14 +129,15 @@ mod store {
     #[cfg(not(target_os = "xous"))]
     impl Slots for HostFile {
         fn read(&mut self, i: usize) -> Option<Slot> {
-            match std::fs::read(&self.0) {
-                Ok(d) if d.len() == 64 => d[32 * i..32 * i + 32].try_into().ok(),
-                _ => Some([0; 32]),
-            }
+            let d = std::fs::read(&self.0).unwrap_or_default();
+            Some(d.get(32 * i..32 * i + 32).map_or([0; 32], |s| s.try_into().unwrap()))
         }
 
         fn write(&mut self, i: usize, data: &Slot) -> bool {
-            let mut d = std::fs::read(&self.0).ok().filter(|d| d.len() == 64).unwrap_or_else(|| vec![0; 64]);
+            let mut d = std::fs::read(&self.0).unwrap_or_default();
+            if d.len() < 32 * i + 32 {
+                d.resize(32 * i + 32, 0);
+            }
             d[32 * i..32 * i + 32].copy_from_slice(data);
             if let Some(dir) = self.0.parent() {
                 std::fs::create_dir_all(dir).ok();
@@ -133,7 +157,7 @@ fn header(entropy: &[u8; 32]) -> store::Slot {
 }
 
 /// The stored entropy, if a complete seed is stored.
-fn load(slots: &mut impl Slots) -> Option<Zeroizing<[u8; 32]>> {
+fn load(slots: &mut dyn Slots) -> Option<Zeroizing<[u8; 32]>> {
     let h = slots.read(1)?;
     if &h[..8] != store::MAGIC {
         return None;
@@ -160,7 +184,7 @@ fn fresh_entropy() -> Zeroizing<[u8; 32]> {
 }
 
 /// The stored seed, or a new one stored on first boot.
-fn load_or_create(slots: &mut impl Slots) -> Zeroizing<[u8; 32]> {
+fn load_or_create(slots: &mut dyn Slots) -> Zeroizing<[u8; 32]> {
     if let Some(e) = load(slots) {
         log::info!("burner seed loaded");
         return e;
@@ -179,6 +203,9 @@ fn load_or_create(slots: &mut impl Slots) -> Zeroizing<[u8; 32]> {
 
 struct Burner {
     seed: Zeroizing<[u8; 64]>,
+    slots: Box<dyn Slots>,
+    counters: Box<dyn Counters>,
+    button: Box<dyn Button>,
 }
 
 fn error(code: ErrorCode, msg: &str) -> Vec<u8> {
@@ -190,19 +217,16 @@ impl Burner {
         PublicNode::from_seed(&self.seed, path).map_err(|_| error(ErrorCode::InvalidRequest, "invalid path"))
     }
 
-    fn get_address(&self, message: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
-        let Ok(Request::GetAddress(path)) = protocol::decode_request(message) else {
-            return Err(error(ErrorCode::InvalidRequest, ""));
-        };
-        let node = self.node(&path)?;
+    fn get_address(&self, path: &DerivationPath) -> Result<Vec<u8>, Vec<u8>> {
+        let node = self.node(path)?;
         let address = node.address().to_checksum(None);
         log::info!("get-address {path}: {address}");
         let reply = protocol::address_response(&node.uncompressed(), &address, &node.chain_code());
         Ok(protocol::encode_frame(TYPE_CUSTOM, &reply))
     }
 
-    /// ERC-4527 `eth-sign-request`: signed without review.
-    fn sign(&self, message: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+    /// ERC-4527 `eth-sign-request`: signed if the policy allows it.
+    fn sign(&mut self, message: &[u8], arrived: Instant) -> Result<Vec<u8>, Vec<u8>> {
         let req = signer_decoding::decode_sign_request(message)
             .map_err(|e| error(ErrorCode::InvalidRequest, &e.to_string()))?;
         let key = signer_signing::key_from_seed(&self.seed, &req.derivation_path)
@@ -210,6 +234,7 @@ impl Burner {
         if req.address.is_some_and(|a| a != signer_signing::address_of(&key)) {
             return Err(error(ErrorCode::InvalidRequest, "address mismatch: not this device's key"));
         }
+        self.approve(&req.message, arrived)?;
         let sig = signer_signing::sign_request(&req, &key).map_err(|e| {
             log::error!("signing failed: {e}");
             error(ErrorCode::Internal, &e.to_string())
@@ -217,13 +242,94 @@ impl Burner {
         log::info!("sign-request {}: signed", req.derivation_path);
         Ok(protocol::encode_frame(TYPE_ERC4527, &signer_decoding::encode_eth_signature(req.request_id, &sig, None)))
     }
+
+    /// The policy gate: returns once the request may be signed. An automatic
+    /// signature is charged to the counters before it exists; a press is
+    /// recorded in the audit counter and not charged.
+    fn approve(&mut self, msg: &MessageKind, arrived: Instant) -> Result<(), Vec<u8>> {
+        let (req, data) = policy::request_of(msg);
+        let st = policy::State::load(&mut *self.slots, &mut *self.counters).map_err(|e| error(ErrorCode::NotReady, e))?;
+        let d = policy_core::decide(&st.cfg, &st.whitelisted, &st.spent, st.epoch_ok, &req, data);
+        log::info!("policy: {d:?}");
+        match d {
+            Decision::Sign { asset, units } => policy::charge(&mut *self.slots, &mut *self.counters, asset, units)
+                .map_err(|e| error(ErrorCode::Internal, e)),
+            Decision::NeedsButton(r) => {
+                if !self.button.wait_press(arrived, PRESS, button_timeout()) {
+                    return Err(error(ErrorCode::UserRejected, &format!("no press: {r:?}")));
+                }
+                if !self.counters.increment(policy::AUDIT) {
+                    return Err(error(ErrorCode::Internal, "audit counter"));
+                }
+                Ok(())
+            }
+            Decision::Refuse(r) => Err(error(ErrorCode::PolicyRefused, &format!("{r:?}"))),
+        }
+    }
+
+    /// Wait for a long press, then apply a config change.
+    fn admin(&mut self, arrived: Instant, what: &str, apply: impl FnOnce(&mut Self) -> Result<(), &'static str>) -> Result<Vec<u8>, Vec<u8>> {
+        log::info!("{what}: waiting for a long press");
+        if !self.button.wait_press(arrived, LONG_PRESS, button_timeout()) {
+            return Err(error(ErrorCode::UserRejected, "no long press"));
+        }
+        apply(self).map_err(|e| error(ErrorCode::Internal, e))?;
+        log::info!("{what}: done");
+        Ok(protocol::encode_frame(TYPE_CUSTOM, &protocol::ok_response()))
+    }
+
+    fn get_policy(&mut self) -> Result<Vec<u8>, Vec<u8>> {
+        let fail = |e| error(ErrorCode::Internal, e);
+        let (slots, counters) = (&mut *self.slots, &mut *self.counters);
+        let stored = policy::read_policy(slots).map_err(fail)?;
+        let epoch = counters.read(policy::EPOCH).ok_or("counters unavailable").map_err(fail)?;
+        // spent units of each configured asset
+        let spent: Option<Vec<u32>> = match &stored {
+            Some((_, blob)) => {
+                let n = policy::decode_config(blob).map_err(fail)?.n_assets;
+                Some(policy::spent(slots, counters).map_err(fail)?.units[..n].to_vec())
+            }
+            None => None,
+        };
+        let locked = stored.as_ref().is_some_and(|(e, _)| *e != epoch);
+        let w = policy::whitelisted(slots).map_err(fail)?;
+        let reply = protocol::policy_response(stored.as_ref().map(|(_, b)| &b[..]), epoch, locked, spent.as_deref(), w.as_ref());
+        Ok(protocol::encode_frame(TYPE_CUSTOM, &reply))
+    }
+
+    fn custom(&mut self, message: &[u8], arrived: Instant) -> Result<Vec<u8>, Vec<u8>> {
+        match protocol::decode_request(message).map_err(|e| error(e, "bad request"))? {
+            Request::GetAddress(path) => self.get_address(&path),
+            Request::GetVersion => Ok(protocol::encode_frame(TYPE_CUSTOM, &protocol::version_response(VERSION))),
+            Request::GetPolicy => self.get_policy(),
+            Request::SetPolicy(blob) => {
+                // checked before the press, and stored in canonical form
+                let cfg = policy::decode_config(&blob).map_err(|e| error(ErrorCode::InvalidRequest, e))?;
+                let blob = policy::encode_config(&cfg);
+                if blob.len() > policy::MAX_BLOB {
+                    return Err(error(ErrorCode::InvalidRequest, "policy too large"));
+                }
+                self.admin(arrived, "set-policy", |b| {
+                    policy::write_policy(&mut *b.slots, &mut *b.counters, &blob).map(|e| log::info!("policy epoch {e}"))
+                })
+            }
+            Request::RefillBudget => self.admin(arrived, "refill-budget", |b| policy::refill(&mut *b.slots, &mut *b.counters)),
+            Request::SetWhitelisted(a) => {
+                if policy::whitelisted(&mut *self.slots).map_err(|e| error(ErrorCode::Internal, e))?.is_some() {
+                    return Err(error(ErrorCode::InvalidRequest, "whitelisted address already set"));
+                }
+                self.admin(arrived, "set-whitelisted", |b| policy::write_whitelisted(&mut *b.slots, &a))
+            }
+        }
+    }
 }
 
 impl transport::Handler for Burner {
     fn request(&mut self, ty: u8, message: &[u8]) -> Vec<u8> {
+        let arrived = Instant::now();
         let r = match ty {
-            TYPE_CUSTOM => self.get_address(message),
-            TYPE_ERC4527 => self.sign(message),
+            TYPE_CUSTOM => self.custom(message, arrived),
+            TYPE_ERC4527 => self.sign(message, arrived),
             _ => Err(error(ErrorCode::Unsupported, "")),
         };
         r.unwrap_or_else(|e| e)
@@ -242,7 +348,11 @@ fn main() -> ! {
     let entropy = load_or_create(&mut slots);
     let seed = Zeroizing::new(signer_signing::seed_from_entropy(&entropy[..], "").expect("seed"));
     drop(entropy);
-    let burner = Burner { seed };
+    #[cfg(target_os = "xous")]
+    let (counters, button) = (Box::new(hw::Unwired), Box::new(hw::Unwired));
+    #[cfg(not(target_os = "xous"))]
+    let (counters, button) = (Box::new(hw::FileCounters::open()), Box::new(hw::SocketButton::open()));
+    let burner = Burner { seed, slots: Box::new(slots), counters, button };
     let first = [(44, true), (60, true), (0, true), (0, false), (0, false)];
     let path = DerivationPath {
         components: first.iter().map(|&(index, hardened)| signer_core::ChildNumber { index, hardened }).collect(),

@@ -1,4 +1,4 @@
-; dabao Ethereum burner: custom CBOR protocol (message type 0x02).
+; dabao Ethereum policy signer: custom CBOR protocol (message type 0x02).
 ;
 ; Transport envelope (both directions, all transports):
 ;   length (4 bytes, big-endian) || type (1 byte) || message
@@ -8,8 +8,9 @@
 ;            2 eth-typed-data (EIP-712 JSON, v = 27/28),
 ;            3 eth-raw-bytes (EIP-191 personal_sign, v = 27/28) and
 ;            4 eth-typed-transaction (EIP-1559, EIP-7702).
-;            The burner has no screen: every request is signed at once,
-;            without review.
+;            Every request goes through the spending policy: signed at once,
+;            after a button press, or refused (policy-refused, the reason in
+;            `message`; user-rejected when no press came in time).
 ;            Reply on success: eth-signature (type 0x01), with request-id echoed.
 ;            Any failure (decoding, `address` not matching this device's key
 ;            at the path) is an error-response in a type 0x02 envelope.
@@ -17,7 +18,7 @@
 ; Over USB HID the envelope is cut into 64-byte reports, the last one padded
 ; with zeros; one request at a time.
 
-request = get-address / get-version
+request = get-address / get-version / set-policy / refill-budget / get-policy / set-whitelisted
 
 ; Return the public key, address and chain code at `path`, at once.
 get-address = {
@@ -30,7 +31,46 @@ get-version = {
   command: 2,
 }
 
-response = address-response / version-response / error-response
+; Replace the policy, after a long press (3 s). Increments the config epoch.
+set-policy = {
+  command: 3,
+  policy: bytes .cbor policy-config,  ; at most 512 bytes once stored
+}
+
+; Reset every budget to full, after a long press.
+refill-budget = {
+  command: 4,
+}
+
+; Return what is stored.
+get-policy = {
+  command: 5,
+}
+
+; Set the whitelisted address, after a long press; refused once one is set.
+set-whitelisted = {
+  command: 6,
+  whitelisted: bytes .size 20,
+}
+
+policy-config = {
+  1 => uint,                      ; chain id
+  2 => [* asset-rule],            ; at most 4
+  3 => [* bytes .size 20],        ; recipients, at most 8
+  4 => [* bytes .size 20],        ; approve spenders, at most 8
+  5 => amount,                    ; max fee (gas limit * max fee per gas), wei
+  6 => bool,                      ; button enabled
+}
+asset-rule = [
+  token: bytes .size 20 / null,   ; null: ETH
+  unit: amount,                   ; budget step, > 0
+  per-tx-cap: amount,             ; at most 100 units
+  budget-units: uint,             ; at most 1000
+  button-cap: amount,             ; at least per-tx-cap
+]
+amount = bytes .size (0..16)      ; big-endian, base units
+
+response = address-response / version-response / policy-response / ok-response / error-response
 
 address-response = {
   status: 0,
@@ -44,18 +84,32 @@ version-response = {
   version: text,                  ; e.g. "0.1.0"
 }
 
+policy-response = {
+  status: 0,
+  epoch: uint,                    ; config epoch counter
+  locked: bool,                   ; stored policy's epoch differs: nothing is signed
+  ? policy: bytes .cbor policy-config,
+  ? spent: [* uint],              ; units signed without a press since the refill, per asset
+  ? whitelisted: bytes .size 20,
+}
+
+ok-response = {
+  status: 0,
+}
+
 error-response = {
   status: error-code,
   ? message: text,
 }
 
 error-code = &(
-  user-rejected: 1,               ; not used by the burner (no user approval)
+  user-rejected: 1,               ; no (long) press before the timeout
   invalid-request: 2,             ; bad envelope, CBOR or keypath
   unsupported: 3,                 ; unknown command or message type
   busy: 4,                        ; not used by the burner
   internal: 5,
-  not-ready: 6,                   ; not used by the burner
+  not-ready: 6,                   ; no policy set, or state unreadable
+  policy-refused: 7,
 )
 
 command = 1
@@ -66,6 +120,11 @@ address = 3
 chain-code = 4
 version = 5
 message = 6
+policy = 7
+epoch = 8
+spent = 9
+whitelisted = 10
+locked = 11
 
 ; from ERC-4527 (crypto-keypath, CDDL for key path); index ranges and
 ; wildcards are rejected by this application
