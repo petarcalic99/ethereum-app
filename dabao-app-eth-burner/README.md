@@ -12,10 +12,12 @@ Messages are `length (u32 BE) || type || CBOR`; see [`protocol.cddl`](protocol.c
   It is stored in keystore application slots 132 (entropy) and 133 (`ETHBURN1` and a SHA-256 check,
   written last); later boots load it.
 * The seed is never shown or exported: whatever the burner holds can't be recovered elsewhere.
-* Every request is answered at once: get-version, get-address for any path, and transactions, EIP-712
-  typed data and EIP-191 messages are signed without review (a request whose `address` isn't this key is
-  still refused). **Anyone who can reach the USB port can sign anything: test networks and small amounts
-  only.**
+* Sign requests go through the spending policy (`../policy-core`): payments within the caps and budget
+  are signed at once, others wait for a button press, and messages, unknown calls and anything above the
+  button ceiling are refused. `set-policy`, `refill-budget` and `set-whitelisted` need a long press. The
+  device signs nothing until a policy is set; its counters and button aren't wired on the board yet.
+* In the emulator, `tools/press.py [--long]` presses the button and `tools/e2e_policy.py` plays the demo
+  session end to end.
 * The address at `m/44'/60'/0'/0/0` is logged at boot (serial console).
 * In the emulator the seed lives in a host file, `target/eth-burner-seed.bin` in this crate or
   `$ETH_BURNER_SEED`; delete it for a new burner. On the device a new seed needs slots 132..133 erased.

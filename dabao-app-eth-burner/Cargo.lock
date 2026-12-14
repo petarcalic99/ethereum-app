@@ -1124,6 +1124,7 @@ dependencies = [
  "getrandom 0.2.12",
  "keystore-api",
  "log",
+ "policy-core",
  "sha2",
  "signer-core",
  "signer-decoding",
@@ -2330,6 +2331,10 @@ dependencies = [
  "der",
  "spki",
 ]
+
+[[package]]
+name = "policy-core"
+version = "0.1.0"
 
 [[package]]
 name = "portable-atomic"

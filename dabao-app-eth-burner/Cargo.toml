@@ -19,6 +19,9 @@ xous-names = { package = "xous-api-names", version = "0.9.72" }
 log-server = { package = "xous-api-log", version = "0.1.70" }
 ciborium = "0.2"
 
+# the spending policy (pure, proved in Lean)
+policy-core = { path = "../policy-core" }
+
 # Ethereum: derivation, addresses, ERC-4527 decoding and signing
 signer-core = { path = "../common-eth-signer/crates/core" }
 signer-signing = { path = "../common-eth-signer/crates/signing" }
@@ -55,3 +58,7 @@ strip = false
 lto = "fat"
 incremental = true
 opt-level = "s"
+
+# Overflow must fail, never wrap: the Lean model of policy-core treats overflow as failure.
+[profile.release.package.policy-core]
+overflow-checks = true
