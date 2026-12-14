@@ -1,0 +1,7 @@
+*_bmc/
+*_cover/
+*_pdr/
+*_prove/
+baochip-1x
+rrc_*/
+status.sqlite
