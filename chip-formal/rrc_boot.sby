@@ -1,8 +1,8 @@
-# H2b on the RRAM controller (rrc.sv), from power-on. Tasks:
-#   bmc   - bounded check from reset
-#   prove - unbounded proof by k-induction
-#   pdr   - unbounded proof by IC3/PDR
-#   cover - reach the covers, so the checks are not vacuous
+# H2b on the RRAM controller (rrc.sv), from power-on. Tasks and results (baochip-1x 750f0e8):
+#   bmc   - bounded check from reset                          PASS
+#   prove - unbounded proof by k-induction                    not run
+#   pdr   - unbounded proof by IC3/PDR                        PASS (proven for all steps)
+#   cover - reach the covers, so the checks are not vacuous   reached (step 16)
 [tasks]
 bmc
 prove
