@@ -70,6 +70,11 @@ mod store {
             Keystore(xns.request_connection_blocking(keystore_api::SERVER_NAME_KEYS).expect("keystore"))
         }
 
+        /// The keystore connection, shared with the one-way counters.
+        pub fn conn(&self) -> xous::CID {
+            self.0
+        }
+
         fn call(&self, op: keystore_api::AppKey) -> keystore_api::AppKey {
             use keystore_api::AppKey;
             let Ok(mut buf) = xous_ipc::Buffer::into_buf(op) else { return AppKey::InternalError };
@@ -343,13 +348,17 @@ fn main() -> ! {
 
     #[cfg(target_os = "xous")]
     let mut slots = store::Keystore::open();
+    #[cfg(target_os = "xous")]
+    let mut counters = hw::KeystoreCounters(slots.conn());
+    #[cfg(target_os = "xous")]
+    hw::bootwait_off(&mut counters);
     #[cfg(not(target_os = "xous"))]
     let mut slots = store::HostFile::open();
     let entropy = load_or_create(&mut slots);
     let seed = Zeroizing::new(signer_signing::seed_from_entropy(&entropy[..], "").expect("seed"));
     drop(entropy);
     #[cfg(target_os = "xous")]
-    let (counters, button) = (Box::new(hw::Unwired), Box::new(hw::Unwired));
+    let (counters, button) = (Box::new(counters), Box::new(hw::GpioButton::open()));
     #[cfg(not(target_os = "xous"))]
     let (counters, button) = (Box::new(hw::FileCounters::open()), Box::new(hw::SocketButton::open()));
     let burner = Burner { seed, slots: Box::new(slots), counters, button };

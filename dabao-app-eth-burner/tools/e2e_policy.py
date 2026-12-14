@@ -7,8 +7,13 @@ button presses on the emulated button. Every signature is checked to recover to
 the device's address.
 
 Needs the emulator built: `../../run-emu.sh` once, or the cargo builds it runs.
+
+`--hid` plays the same session on a freshly flashed Dabao over USB HID (no
+policy and no whitelisted address yet): you press the button on PB4 when asked,
+and it waits the real 30 s. The slot-restore rollback case is skipped, since
+slots can't be dumped and restored over USB.
 """
-import contextlib, io, json, os, shutil, socket, subprocess, sys, tempfile, threading, time
+import argparse, contextlib, io, json, os, shutil, socket, subprocess, sys, tempfile, threading, time
 from argparse import Namespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -39,6 +44,8 @@ def erc20(selector, dest, amount):
 
 
 class Device:
+    hid = False
+
     def __init__(self, tmp):
         self.slots = os.path.join(tmp, "slots.bin")
         env = dict(os.environ, ETH_BURNER_SEED=self.slots, ETH_BURNER_COUNTERS=os.path.join(tmp, "counters.bin"),
@@ -66,6 +73,9 @@ class Device:
         with contextlib.redirect_stdout(io.StringIO()):
             return f(*args)
 
+    def note(self, text):
+        pass
+
     def call(self, f, *args, press_s=None):
         """Run a request; with `press_s`, press the button that long while it waits."""
         if press_s is None:
@@ -89,15 +99,41 @@ class Device:
         return self.command({1: 5})
 
 
+class Board(Device):
+    """The Dabao over USB HID; a person presses the button when asked."""
+    hid = True
+
+    def __init__(self):
+        self.t = ec.HidTransport()
+        self.address = self.quiet(ec.request, self.t, {1: 1, 2: ec.keypath("m/44'/60'/0'/0/0")})[3]
+
+    def stop(self):
+        pass
+
+    def note(self, text):
+        print(f"  >> {text}", flush=True)
+
+    def call(self, f, *args, press_s=None):
+        if press_s is not None:
+            self.note("hold the button 3 s" if press_s >= LONG else "press the button now")
+        global elapsed
+        start = time.monotonic()
+        try:
+            return self.quiet(f, *args)
+        finally:
+            elapsed = f" ({time.monotonic() - start:.2f} s)"
+
+
 SHORT, LONG = 0.1, 3.5
 checks = 0
+elapsed = ""  # time of the last request, on the board
 
 
 def signed(r, what):
     global checks
     assert r is not None, f"{what}: expected a signature, got {ec.LAST_ERROR}"
     checks += 1
-    print(f"  signed    {what}")
+    print(f"  signed    {what}{elapsed}")
 
 
 def refused(r, code, reason, what):
@@ -106,10 +142,17 @@ def refused(r, code, reason, what):
     got_code, msg = ec.LAST_ERROR
     assert got_code == code and reason in msg, f"{what}: expected {code} {reason!r}, got {ec.LAST_ERROR}"
     checks += 1
-    print(f"  {ec.ERRORS[code]:<9} {what}: {msg}")
+    print(f"  {ec.ERRORS[code]:<9} {what}: {msg}{elapsed}")
 
 
 def main():
+    ap = argparse.ArgumentParser(description="end-to-end policy session, in the emulator or on the board")
+    ap.add_argument("--hid", action="store_true", help="run on the board over USB HID, pressing by hand")
+    if ap.parse_args().hid:
+        print("board over USB HID: button on PB4, 30 s timeout")
+        run(Board(), None)
+        print(f"all {checks} checks passed")
+        return
     tmp = tempfile.mkdtemp(prefix="policy-e2e-")
     dev = Device(tmp)
     try:
@@ -122,25 +165,30 @@ def main():
 
 def run(d, tmp):
     print("setup")
+    e0 = d.policy()[8]
     refused(d.tx(ALICE, MILLI), 6, "no policy set", "a payment before any policy")
     signed(d.command({1: 6, 10: ec.hexarg(COLD)}, press_s=LONG), "set-whitelisted, long press")
     refused(d.command({1: 6, 10: ec.hexarg(STRANGER)}), 2, "already set", "a second set-whitelisted")
     blob = ec.policy_blob(POLICY)
+    d.note("a short press only: it then waits for the timeout")
     refused(d.command({1: 3, 7: blob}, press_s=SHORT), 1, "no long press", "set-policy with a short press")
     signed(d.command({1: 3, 7: blob}, press_s=LONG), "set-policy, long press")
     p = d.policy()
-    assert (p[8], p[11], p[9], p[10], ec.policy_json(p[7])) == (1, False, [0, 0], ec.hexarg(COLD), POLICY), p
+    assert (p[8], p[11], p[9], p[10], ec.policy_json(p[7])) == (e0 + 1, False, [0, 0], ec.hexarg(COLD), POLICY), p
 
     print("payments")
     signed(d.tx(ALICE, 5 * MILLI, legacy=True), "0.005 ETH to a listed recipient (legacy tx)")
+    d.note("don't press: this one waits for the timeout")
     refused(d.tx(ALICE, 20 * MILLI), 1, "AboveTxCap", "0.02 ETH, nobody presses")
     signed(d.tx(ALICE, 20 * MILLI, press_s=SHORT), "0.02 ETH with a press")
     refused(d.tx(ALICE, 200 * MILLI, press_s=SHORT), 7, "AboveButtonCap", "0.2 ETH, even with a press")
     for _ in range(4):
         signed(d.tx(BOB, 10 * MILLI), "0.01 ETH")
+    d.note("don't press: this one waits for the timeout")
     refused(d.tx(BOB, 10 * MILLI), 1, "BudgetExhausted", "a fifth 0.01 ETH")
     signed(d.tx(USDC, data=erc20(TRANSFER, BOB, 7 * 10**6)), "7 USDC transfer")
     assert d.policy()[9] == [45, 7], "presses are not charged, automatic payments are"
+    d.note("don't press: this one waits for the timeout")
     refused(d.tx(STRANGER, MILLI), 1, "RecipientNotAllowed", "0.001 ETH to an unknown address")
 
     print("refused whatever happens")
@@ -159,14 +207,18 @@ def run(d, tmp):
     signed(d.command({1: 4}, press_s=LONG), "refill-budget, long press")
     assert d.policy()[9] == [0, 0]
     signed(d.tx(BOB, 10 * MILLI), "0.01 ETH after the refill")
-    old_slots = open(d.slots, "rb").read()
+    old_slots = None if d.hid else open(d.slots, "rb").read()
     strict = dict(POLICY, button_enabled=False)
     signed(d.command({1: 3, 7: ec.policy_blob(strict)}, press_s=LONG), "set-policy with the button disabled")
     refused(d.tx(ALICE, 20 * MILLI), 7, "AboveTxCap", "0.02 ETH, refused at once")
+    if d.hid:
+        p = d.policy()
+        assert (p[8], p[11]) == (e0 + 2, False), p
+        return print("  skipped   slot restore (emulator only)")
     open(d.slots, "wb").write(old_slots)  # an attacker restores the slots dumped before
     refused(d.tx(ALICE, MILLI), 7, "ConfigLocked", "0.001 ETH after restoring the older policy")
     p = d.policy()
-    assert (p[8], p[11]) == (2, True), p
+    assert (p[8], p[11]) == (e0 + 2, True), p
 
 
 if __name__ == "__main__":
