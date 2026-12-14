@@ -1,0 +1,92 @@
+# H1 and H2 on the RRAM controller (rrc.sv). Tasks:
+#   bmc   - bounded check from reset
+#   prove - unbounded proof by k-induction
+#   pdr   - unbounded proof by IC3/PDR
+#   cover - reach the covers, so the checks are not vacuous
+#   events    - bmc with event-driven counter updates on
+#   corereset - bmc with core resets at any time
+#   fastclock - bmc with any RRAM clock divider, not only the reset value 7
+#   shortready - bmc with a one-RRAM-clock "data ready" pulse allowed
+#   slowbus   - pdr with bus clock enables allowed further apart than 4 controller clocks
+[tasks]
+bmc main
+prove main
+pdr main
+cover main
+events
+corereset
+fastclock
+shortready
+slowbus
+
+[options]
+bmc: mode bmc
+bmc: depth 64
+prove: mode prove
+prove: depth 30
+pdr: mode prove
+cover: mode cover
+cover: depth 80
+events: mode bmc
+events: depth 64
+corereset: mode bmc
+corereset: depth 64
+fastclock: mode bmc
+fastclock: depth 40
+shortready: mode bmc
+shortready: depth 64
+slowbus: mode prove
+multiclock on
+
+[engines]
+bmc: smtbmc bitwuzla
+prove: smtbmc bitwuzla
+pdr: abc pdr
+cover: smtbmc bitwuzla
+events: smtbmc bitwuzla
+corereset: smtbmc bitwuzla
+fastclock: smtbmc bitwuzla
+shortready: smtbmc bitwuzla
+slowbus: abc pdr
+
+[script]
+plugin -i slang
+main: read_slang --single-unit --allow-toplevel-iface-ports -Iincdir --top rrc axi_pkg.sv daric_cfg_pkg.sv gnrl_sramc_pkg.sv amba_interface_def.sv jtag_interface_def.sv nvrcfgs.sv cms_patched.sv rrc_pkg.sv ahb_sfr.sv amba_components.sv gnrl_sync.sv clock_cells_formal.sv ram_1rw_s.sv stubs_rrc.sv unit_imports.sv rrc.sv rrc_env.sv rrc_counter_props.sv bind_counter.sv
+events: read_slang -DCOUNTER_EVENTS --single-unit --allow-toplevel-iface-ports -Iincdir --top rrc axi_pkg.sv daric_cfg_pkg.sv gnrl_sramc_pkg.sv amba_interface_def.sv jtag_interface_def.sv nvrcfgs.sv cms_patched.sv rrc_pkg.sv ahb_sfr.sv amba_components.sv gnrl_sync.sv clock_cells_formal.sv ram_1rw_s.sv stubs_rrc.sv unit_imports.sv rrc.sv rrc_env.sv rrc_counter_props.sv bind_counter.sv
+corereset: read_slang -DCORE_RESETS --single-unit --allow-toplevel-iface-ports -Iincdir --top rrc axi_pkg.sv daric_cfg_pkg.sv gnrl_sramc_pkg.sv amba_interface_def.sv jtag_interface_def.sv nvrcfgs.sv cms_patched.sv rrc_pkg.sv ahb_sfr.sv amba_components.sv gnrl_sync.sv clock_cells_formal.sv ram_1rw_s.sv stubs_rrc.sv unit_imports.sv rrc.sv rrc_env.sv rrc_counter_props.sv bind_counter.sv
+fastclock: read_slang -DANY_DIVIDER --single-unit --allow-toplevel-iface-ports -Iincdir --top rrc axi_pkg.sv daric_cfg_pkg.sv gnrl_sramc_pkg.sv amba_interface_def.sv jtag_interface_def.sv nvrcfgs.sv cms_patched.sv rrc_pkg.sv ahb_sfr.sv amba_components.sv gnrl_sync.sv clock_cells_formal.sv ram_1rw_s.sv stubs_rrc.sv unit_imports.sv rrc.sv rrc_env.sv rrc_counter_props.sv bind_counter.sv
+shortready: read_slang -DSHORT_READY --single-unit --allow-toplevel-iface-ports -Iincdir --top rrc axi_pkg.sv daric_cfg_pkg.sv gnrl_sramc_pkg.sv amba_interface_def.sv jtag_interface_def.sv nvrcfgs.sv cms_patched.sv rrc_pkg.sv ahb_sfr.sv amba_components.sv gnrl_sync.sv clock_cells_formal.sv ram_1rw_s.sv stubs_rrc.sv unit_imports.sv rrc.sv rrc_env.sv rrc_counter_props.sv bind_counter.sv
+slowbus: read_slang -DSLOW_BUS --single-unit --allow-toplevel-iface-ports -Iincdir --top rrc axi_pkg.sv daric_cfg_pkg.sv gnrl_sramc_pkg.sv amba_interface_def.sv jtag_interface_def.sv nvrcfgs.sv cms_patched.sv rrc_pkg.sv ahb_sfr.sv amba_components.sv gnrl_sync.sv clock_cells_formal.sv ram_1rw_s.sv stubs_rrc.sv unit_imports.sv rrc.sv rrc_env.sv rrc_counter_props.sv bind_counter.sv
+hierarchy -top rrc
+# Post-boot start: the boot loader and the rule registers it loaded have free start values.
+setattr -unset init w:brfsm w:brdone w:bridx_org w:bridx_acv w:brdatreg w:brfsm_reg
+proc
+# slang flattens the design; the env and property FFs clocked by u_*.gclk move to the global clock (every model step).
+formalff -clk2ff w:*.gclk %co1:+[CLK] w:*.gclk %d
+setattr -unset replaced_by_gclk w:*.gclk
+connect -set u_env.gclk 1'b0
+connect -set u_counter.gclk 1'b0
+setundef -undriven -anyseq
+prep -top rrc
+
+[files]
+incdir/template.sv env/template.sv
+baochip-1x/rtl/ips/axi-master/src/axi_pkg.sv
+baochip-1x/rtl/asic_top/rtl/daric_cfg_pkg.sv
+baochip-1x/rtl/modules/common/rtl/gnrl_sramc_pkg.sv
+baochip-1x/rtl/modules/common/rtl/amba_interface_def.sv
+baochip-1x/rtl/modules/common/rtl/jtag_interface_def.sv
+baochip-1x/rtl/modules/sysctrl/rtl/nvrcfgs.sv
+env/cms_patched.sv
+baochip-1x/rtl/modules/rrc/rtl/rrc_pkg.sv
+baochip-1x/rtl/modules/amba/rtl/ahb_sfr.sv
+baochip-1x/rtl/modules/amba/rtl/amba_components.sv
+baochip-1x/rtl/modules/common/rtl/gnrl_sync.sv
+env/clock_cells_formal.sv
+baochip-1x/rtl/modules/bio_bdma/rtl/ram_1rw_s.sv
+env/stubs_rrc.sv
+env/unit_imports.sv
+baochip-1x/rtl/modules/rrc/rtl/rrc.sv
+props/rrc_env.sv
+props/rrc_counter_props.sv
+props/bind_counter.sv
