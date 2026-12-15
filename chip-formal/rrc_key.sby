@@ -1,11 +1,13 @@
-# H3 on the RRAM controller (rrc.sv), starting right after boot. Tasks and results (baochip-1x 750f0e8):
-#   bmc   - bounded check                                     PASS, 64 steps
+# H3 and H4 on the RRAM controller (rrc.sv), starting right after boot. Tasks and results (baochip-1x 750f0e8):
+#   bmc   - bounded check (H3, H4 for data accesses)          PASS, 64 steps
 #   pdr   - unbounded proof by IC3/PDR                        not run (same design as rrc_counter, whose PDR did not converge)
-#   cover - reach the covers, so the checks are not vacuous   all reached (steps 7, 10, 12)
+#   cover - reach the covers, so the checks are not vacuous   all reached (steps 7, 10, 12, 27)
+#   fetch - bmc of H4 for every read, instruction fetches too FAIL h4_read_needs_trust, step 25 (finding)
 [tasks]
-bmc
-pdr
-cover
+bmc main
+pdr main
+cover main
+fetch
 
 [options]
 bmc: mode bmc
@@ -13,16 +15,20 @@ bmc: depth 64
 pdr: mode prove
 cover: mode cover
 cover: depth 64
+fetch: mode bmc
+fetch: depth 30
 multiclock on
 
 [engines]
 bmc: smtbmc bitwuzla
 pdr: abc pdr
 cover: smtbmc bitwuzla
+fetch: smtbmc bitwuzla
 
 [script]
 plugin -i slang
-read_slang --single-unit --allow-toplevel-iface-ports -Iincdir --top rrc axi_pkg.sv daric_cfg_pkg.sv gnrl_sramc_pkg.sv amba_interface_def.sv jtag_interface_def.sv nvrcfgs.sv cms_patched.sv rrc_pkg.sv ahb_sfr.sv amba_components.sv gnrl_sync.sv clock_cells_formal.sv ram_1rw_s.sv stubs_rrc.sv unit_imports.sv rrc.sv rrc_env.sv rrc_key_props.sv bind_key.sv
+main: read_slang --single-unit --allow-toplevel-iface-ports -Iincdir --top rrc axi_pkg.sv daric_cfg_pkg.sv gnrl_sramc_pkg.sv amba_interface_def.sv jtag_interface_def.sv nvrcfgs.sv cms_patched.sv rrc_pkg.sv ahb_sfr.sv amba_components.sv gnrl_sync.sv clock_cells_formal.sv ram_1rw_s.sv stubs_rrc.sv unit_imports.sv rrc.sv rrc_env.sv rrc_key_props.sv bind_key.sv
+fetch: read_slang -DKEY_FETCH --single-unit --allow-toplevel-iface-ports -Iincdir --top rrc axi_pkg.sv daric_cfg_pkg.sv gnrl_sramc_pkg.sv amba_interface_def.sv jtag_interface_def.sv nvrcfgs.sv cms_patched.sv rrc_pkg.sv ahb_sfr.sv amba_components.sv gnrl_sync.sv clock_cells_formal.sv ram_1rw_s.sv stubs_rrc.sv unit_imports.sv rrc.sv rrc_env.sv rrc_key_props.sv bind_key.sv
 hierarchy -top rrc
 # Post-boot start: the boot loader and the rule registers it loaded have free start values.
 setattr -unset init w:brfsm w:brdone w:bridx_org w:bridx_acv w:brdatreg w:brfsm_reg

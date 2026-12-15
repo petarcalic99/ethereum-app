@@ -20,8 +20,9 @@ Run with `./run.sh <file>.sby <task>`, for example `./run.sh rrc_key.sby bmc`.
 | **H2a** | An update stays on its own counter: an update reads before it loads or writes, and loads and writes the same row it read. | Same as H1 |
 | **H2b** | The boot loader and the normal bus never drive the memory at the same time. | **Proven for all time** |
 | **H3** | A refused key-slot access does nothing: a refused read hands the bus zeros, and a refused write never reaches the memory. | Holds for every input up to 64 steps (`rrc_key.sby`) |
+| **H4** | A key slot that has an owner and is linked to key k can be used only while trust bit k is set (slots 0 and 1 are exempt). | Holds for data reads and writes up to 64 steps; **fails for instruction fetches** (step 25, finding) |
 
-All covers are reached: a counter load (step 25), a counter write (step 41), a normal write (step 44), the boot loader reading (step 16), a refused key read (step 7), a refused key write (step 10) and an allowed key write (step 12).
+All covers are reached: a counter load (step 25), a counter write (step 41), a normal write (step 44), the boot loader reading (step 16), a refused key read (step 7), a refused key write (step 10), an allowed key write (step 12) and a read of a trusted key slot (step 27).
 
 ## The rules
 
@@ -29,6 +30,7 @@ All covers are reached: a counter load (step 25), a counter write (step 41), a n
 - The rules watch the command port into the RRAM memory, which every memory access has to go through. A counter row is any row at `0x603D_A000`–`0x603D_BFFF`.
 - H2a uses two helper registers that remember whether the current update has read yet, and which row it read: the hardware version of a ghost variable.
 - H3 (`props/rrc_key_props.sv`): the controller decides whether to refuse a write when it leaves idle, so a helper register keeps that decision and the rule checks it whenever a load or write reaches a key-slot row (`0x603F_xxxx`). The slot rules come from a closed lookup memory that is stubbed, so H3 holds for every possible rule table.
+- H4 (same file): "needs trust" means the slot is a key slot with an owner, is not slot 0 or 1, and its linked trust bit is clear. Reads must then return zeros, and a write started in that state must never reach the memory. The trust bits are a free input here; where they come from is H5.
 
 ## Assumptions
 
@@ -43,7 +45,8 @@ All covers are reached: a counter load (step 25), a counter write (step 41), a n
 - **Fixed harness bug (H3):** the bus write data is declared `bit`, so the empty bridge stub held it at 0 and no write command could ever be sent; the covers showed it. The stub now drives it freely, and H1/H2 were rerun with the fix.
 - **Note: the controller trusts the bus decoder for the top address bits.** Once write commands could carry data, H1 failed at step 10: a write command to `0x20BD_A400` lands on a counter row, because the row comes from address bits 21:10 while the "this is a counter" test looks at bits 23:16. The real bus never sends such an address (the RRAM window is 4 MB), so the checks now assume the bus window and H1/H2 pass again. It is a defence-in-depth gap, not a reachable bug.
 
-- **No proof for all time for H1 and H2a.** Failures that need more than 378 steps of history are not ruled out. The controller goes back to idle after each update, so this seems unlikely, but it isn't proven.
+- **Finding: key-slot rules ignore instruction fetches (H4).** `rrc.sv:717` applies every key-slot rule only to data accesses (`data_op`), and the code-region checks stop below `0x603D_A000`. So an instruction fetch from a key slot is never refused: the counterexample reads a slot with an owner and an untrusted key at step 25. Whether software can use it depends on the CPUs' own memory protection forbidding execution from `0x603F_xxxx`, which these checks don't cover.
+- **No proof for all time for H1–H4.** H1 and H2a have no failure in 378 PDR steps; H3 and H4 were checked to 64 steps. Failures that need a longer history are not ruled out. The controller goes back to idle after each update, so this seems unlikely, but it isn't proven.
 - **"Old value" means what the memory returned.** The rules trust the closed memory to hand back the value it really stores.
 - **A counter at its 256-bit maximum wraps to 0.** Not flagged; it would take 2^256 updates.
 - **Finding: H2a depends on clock settings.** With a faster RRAM clock divider (`fastclock`, fails at step 18) or a bus clock enable that comes on too rarely (`slowbus`, fails at step 113), the controller can miss the memory's "ready" and write a value from an earlier read. Xous never changes the divider, so the signer is in the safe range.
