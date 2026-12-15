@@ -9,6 +9,10 @@ description = "Spending policy for the dabao Ethereum signer: pure, no_std, no d
 
 [dependencies]
 
+# Tests only: checks that each function id is the keccak id of its signature.
+[dev-dependencies]
+sha3 = "0.10"
+
 # Overflow must fail, never wrap: the Lean model (Aeneas) treats overflow as failure.
 [profile.release]
 overflow-checks = true
