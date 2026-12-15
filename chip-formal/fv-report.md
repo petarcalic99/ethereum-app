@@ -22,8 +22,9 @@ Run with `./run.sh <file>.sby <task>`, for example `./run.sh rrc_key.sby bmc`.
 | **H3** | A refused key-slot access does nothing: a refused read hands the bus zeros, and a refused write never reaches the memory. | Holds for every input up to 64 steps (`rrc_key.sby`) |
 | **H4** | A key slot that has an owner and is linked to key k can be used only while trust bit k is set (slots 0 and 1 are exempt). | Holds for data reads and writes up to 64 steps; **fails for instruction fetches** (step 25, finding) |
 | **H5** | When the crypto engine leaves secure mode, every proven key is forgotten. | **Fails at step 4** (expected finding, `sce_ts.sby`) |
+| **H6** | With every voltage sensor's reset enabled, an alarm resets the chip; and masking one sensor leaves the others able to reset it. | First part **proven for all time**; second part **fails at step 8** (expected finding, `sensorc.sby`) |
 
-All covers are reached: a counter load (step 25), a counter write (step 41), a normal write (step 44), the boot loader reading (step 16), a refused key read (step 7), a refused key write (step 10), an allowed key write (step 12) a read of a trusted key slot (step 27) and a trust bit set in secure mode (step 3).
+All covers are reached: a counter load (step 25), a counter write (step 41), a normal write (step 44), the boot loader reading (step 16), a refused key read (step 7), a refused key write (step 10), an allowed key write (step 12) a read of a trusted key slot (step 27) a trust bit set in secure mode (step 3) and an alarm resetting the chip (step 10).
 
 ## The rules
 
@@ -33,6 +34,7 @@ All covers are reached: a counter load (step 25), a counter write (step 41), a n
 - H3 (`props/rrc_key_props.sv`): the controller decides whether to refuse a write when it leaves idle, so a helper register keeps that decision and the rule checks it whenever a load or write reaches a key-slot row (`0x603F_xxxx`). The slot rules come from a closed lookup memory that is stubbed, so H3 holds for every possible rule table.
 - H4 (same file): "needs trust" means the slot is a key slot with an owner, is not slot 0 or 1, and its linked trust bit is clear. Reads must then return zeros, and a write started in that state must never reach the memory. The trust bits are a free input here; where they come from is H5.
 - H5 (`props/sce_ts_props.sv`, `sce_ts.sby`): a small standalone check of `sce_ts` (in `sce_sec.sv`), wired as `sce.sv:294` wires it and with the chip's 256 trust bits (`soc_coresub.sv:517`). Every input is free; the chip reset fires once at the start.
+- H6 (`props/sensorc_props.sv`, `sensorc.sby`): bound into `sensorc`, which is the top module, so its register bus and the sensor inputs are free. Two helper registers carry "an alarm with every reset enabled" across the two clock edges the reset takes to come out. Only power-on resets this block (`secsub.sv:73`), so the masks survive the system reset the alarm causes (`sysctrl.sv:794`).
 
 ## Assumptions
 
@@ -49,6 +51,7 @@ All covers are reached: a counter load (step 25), a counter write (step 41), a n
 
 - **Finding: key-slot rules ignore instruction fetches (H4).** `rrc.sv:717` applies every key-slot rule only to data accesses (`data_op`), and the code-region checks stop below `0x603D_A000`. So an instruction fetch from a key slot is never refused: the counterexample reads a slot with an owner and an untrusted key at step 25. Whether software can use it depends on the CPUs' own memory protection forbidding execution from `0x603F_xxxx`, which these checks don't cover.
 - **Finding: trust outlives secure mode (H5).** The trust bits are reset only by the chip reset (`sce.sv:298`), not by the reset `sce_sec` raises when secure mode ends (`sce_sec.sv:83`). In the counterexample key 1 is proven in secure mode, the engine drops to normal mode, and the bit is still set: key slots linked to key 1 stay usable outside secure mode.
+- **Finding: one masked sensor disables the whole tamper reset (H6).** `sensorc.sv` builds the reset as `cr_vdmask1 ? '1 : ~vdflag`, testing the 8-bit mask as one condition, so any mask bit set turns off the reset for every sensor. Software that masks one noisy sensor silently loses voltage-tamper reset on all of them.
 - **Note: the always-trusted key is 255, not 127.** `sce_ts` ties its top bit to 1, and the chip builds it with 256 bits, so key id 255 is always trusted; the wiki says 127.
 - **No proof for all time for H1–H4.** H1 and H2a have no failure in 378 PDR steps; H3 and H4 were checked to 64 steps. Failures that need a longer history are not ruled out. The controller goes back to idle after each update, so this seems unlikely, but it isn't proven.
 - **"Old value" means what the memory returned.** The rules trust the closed memory to hand back the value it really stores.
