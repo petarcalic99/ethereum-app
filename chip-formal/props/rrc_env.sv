@@ -77,16 +77,20 @@ module rrc_env #(
 
     // Bus clock enable (soc_coresub: clken = aximclken & fclken, set by the fixed clock
     // ratio; Xous bao1x-hal clocks.rs uses fclk:aclk = 2:1). Assumed: clken is high on
-    // at least one of any four consecutive rising edges of clktop.
+    // at least one of any four consecutive rising edges of clktop. clken comes from a
+    // register clocked by clktop, so it changes only on a rising edge of clktop.
     reg       last_clktop = 1'b0;
+    reg       last_clken  = 1'b0;
     reg [1:0] edges_off   = 2'd0;   // rising edges of clktop since clken was last seen high
     wire clktop_rise = clktop && !last_clktop;
     always @(posedge gclk) begin
         last_clktop <= clktop;
+        last_clken  <= clken;
         if (clktop_rise) edges_off <= clken ? 2'd0 : (edges_off == 2'd3 ? 2'd3 : edges_off + 2'd1);
     end
 `ifndef SLOW_BUS
     always @* if (clktop_rise && edges_off == 2'd3) assume (clken);
+    always @* if (step != 0 && !clktop_rise) assume (clken == last_clken);
 `endif
 
     localparam bit [3:0] RESET_STEPS = POSTBOOT ? 4'd4 : 4'd12;
