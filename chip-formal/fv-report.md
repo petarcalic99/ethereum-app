@@ -29,7 +29,7 @@ Run with `./run.sh <file>.sby <task>`, for example `./run.sh rrc_key.sby bmc`.
 | **H10** | A watchdog timeout resets the core: once the watchdog fires, the core reset holds until 2048 clocks after it lets go. | **Proven for all time** (`resetgen.sby`); the two wires into it checked by reading the code |
 | **H11** | A cut tamper mesh raises the alarm: a tap point on a checked line that reads anything but the driven value raises the mesh interrupt, and the interrupt never rises otherwise. | **Proven for all time** on a 4 × 8 instance of the real module (`mesh.sby`) |
 
-All covers are reached: a counter load (step 25), a counter write (step 41), a normal write (step 44), the boot loader reading (step 16), a refused key read (step 7), a refused key write (step 10), an allowed key write (step 12) a read of a trusted key slot (step 27) a trust bit set in secure mode (step 3) an alarm resetting the chip (step 10) a refused crypto memory read (step 2) a stuck noise source caught (step 6) two errors counted for software (step 9) the core held in reset by the watchdog (step 7) and a broken mesh line raising the alarm (step 4).
+All covers are reached: a counter load (step 25), a counter write (41), a normal write (44), the boot loader reading (16), a refused key read (7), a refused key write (10), an allowed key write (12), a read of a trusted key slot (27), a trust bit set in secure mode (3), an alarm resetting the chip (10), a refused crypto memory read (2), a stuck noise source caught (6), two errors counted for software (9), the core held in reset by the watchdog (7) and a broken mesh line raising the alarm (4).
 
 ## The rules
 
@@ -51,14 +51,13 @@ All covers are reached: a counter load (step 25), a counter write (step 41), a n
 - The RRAM memory itself, its SRAM buffer, the slot-rule lookup memory and the AXI bus bridge are closed, so they are replaced by stubs whose outputs are free. The memory is modelled only loosely: it answers "ready" only after a read and holds it for at least 2 RRAM clocks.
 - The chip is in normal user mode (no test or self-test modes), and starts in the idle state left after boot.
 - Clock settings as Xous uses them: the RRAM clock divider stays at its default (7), and the bus clock enable comes on at least once every 4 controller clocks.
-- Hardware counter events are off, and the core reset stays released after start-up. Both are also checked turned on, to 64 steps, and pass.
+- Hardware counter events are off, and the core reset stays released after start-up. Both are also checked turned on, to 64 steps, and pass (those scenario runs, like `shortready`, predate the bus write-data fix and were not rerun).
 - The system bus sends the controller only addresses in its own window, `0x6000_0000`–`0x607F_FFFF` (the bus map in `daric_cfg_pkg.sv`).
 
 ## Gaps and findings
 
 - **Fixed harness bug (H3):** the bus write data is declared `bit`, so the empty bridge stub held it at 0 and no write command could ever be sent; the covers showed it. The stub now drives it freely, and H1/H2 were rerun with the fix.
 - **Note: the controller trusts the bus decoder for the top address bits.** Once write commands could carry data, H1 failed at step 10: a write command to `0x20BD_A400` lands on a counter row, because the row comes from address bits 21:10 while the "this is a counter" test looks at bits 23:16. The real bus never sends such an address (the RRAM window is 4 MB), so the checks now assume the bus window and H1/H2 pass again. It is a defence-in-depth gap, not a reachable bug.
-
 - **Finding: key-slot rules ignore instruction fetches (H4).** `rrc.sv:717` applies every key-slot rule only to data accesses (`data_op`), and the code-region checks stop below `0x603D_A000`. So an instruction fetch from a key slot is never refused: the counterexample reads a slot with an owner and an untrusted key at step 25. Whether software can use it depends on the CPUs' own memory protection forbidding execution from `0x603F_xxxx`, which these checks don't cover.
 - **Finding: trust outlives secure mode (H5).** The trust bits are reset only by the chip reset (`sce.sv:298`), not by the reset `sce_sec` raises when secure mode ends (`sce_sec.sv:83`). In the counterexample key 1 is proven in secure mode, the engine drops to normal mode, and the bit is still set: key slots linked to key 1 stay usable outside secure mode.
 - **Finding: one masked sensor disables the whole tamper reset (H6).** `sensorc.sv` builds the reset as `cr_vdmask1 ? '1 : ~vdflag`, testing the 8-bit mask as one condition, so any mask bit set turns off the reset for every sensor. Software that masks one noisy sensor silently loses voltage-tamper reset on all of them.
