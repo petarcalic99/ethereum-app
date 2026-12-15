@@ -1,0 +1,40 @@
+# H11 on the tamper-mesh controller (sec/rtl/mesh.sv). Tasks and results (baochip-1x 750f0e8):
+# Checked on a 4-line x 8-tap instance of the real module (the chip uses 64 x 32, daric_cfg_pkg.sv:203):
+# freeing all 2048 tap points crashes yosys's SMT2 export. Every line is built by the same loop.
+#   bmc   - bounded check                                     PASS, 12 steps
+#   pdr   - unbounded proof by IC3/PDR                        PASS (proven for all steps)
+#   cover - reach the cover, so the check is not vacuous      reached (step 4)
+[tasks]
+bmc
+pdr
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 12
+pdr: mode prove
+cover: mode cover
+cover: depth 12
+
+[engines]
+bmc: smtbmc bitwuzla
+pdr: abc pdr
+cover: smtbmc bitwuzla
+
+[script]
+plugin -i slang
+read_slang --single-unit --allow-toplevel-iface-ports -Wno-implicit-port-type-mismatch -Iincdir --top mesh -G LC=4 -G PC=8 amba_interface_def.sv apb_sfr.sv mesh.sv mesh_props.sv bind_mesh.sv
+hierarchy -top mesh
+proc
+# The mesh wires are a closed hard macro: let every tap point read any value.
+connect -unset mlapt
+setundef -undriven -anyseq
+prep -top mesh
+
+[files]
+incdir/template.sv env/template.sv
+baochip-1x/rtl/modules/common/rtl/amba_interface_def.sv
+baochip-1x/rtl/modules/amba/rtl/apb_sfr.sv
+baochip-1x/rtl/modules/sec/rtl/mesh.sv
+props/mesh_props.sv
+props/bind_mesh.sv
