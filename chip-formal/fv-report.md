@@ -1,0 +1,50 @@
+# Formal verification report: Baochip-1x security RTL
+
+## Tools
+
+The signer keeps its budget and config version in the chip's one-way counters and its keys in the chip's key slots, so we check the chip's open hardware code (baochip-1x, commit `750f0e8`) for the behaviour the signer relies on. The properties are the chip properties H1–H11 of the wiki page `policy-signer-properties/design/chip-properties.md`. We use **SymbiYosys**, an open-source formal tool for hardware: the rules are written in SystemVerilog next to the chip code, and a solver (bitwuzla, plus ABC's PDR engine) searches every possible input sequence for one that breaks a rule. Hardware has no functions to call: the whole chip steps on every clock tick, so every rule is an invariant, checked at every step.
+
+Three kinds of run:
+
+- **bmc:** every input sequence up to N steps. Always finishes; says nothing beyond N.
+- **pdr:** tries to prove the rule for all time.
+- **cover:** shows a scenario can actually happen, so a passing rule isn't passing just because nothing ever happens.
+
+Run with `./run.sh <file>.sby <task>`, for example `./run.sh rrc_key.sby bmc`.
+
+## Properties
+
+| | Property | Result |
+|---|---|---|
+| **H1** | Counters only go up: outside the wipe, only a counter update loads or writes a counter row, and the value it loads is the value read back + 1. | Holds for every input up to 64 steps; no failure in 378 PDR steps, but no proof for all time |
+| **H2a** | An update stays on its own counter: an update reads before it loads or writes, and loads and writes the same row it read. | Same as H1 |
+| **H2b** | The boot loader and the normal bus never drive the memory at the same time. | **Proven for all time** |
+| **H3** | A refused key-slot access does nothing: a refused read hands the bus zeros, and a refused write never reaches the memory. | Holds for every input up to 64 steps (`rrc_key.sby`) |
+
+All covers are reached: a counter load (step 25), a counter write (step 41), a normal write (step 44), the boot loader reading (step 16), a refused key read (step 7), a refused key write (step 10) and an allowed key write (step 12).
+
+## The rules
+
+- Files: `props/rrc_counter_props.sv` (H1, H2a), `props/rrc_boot_props` in the same file (H2b), and `props/rrc_env.sv` (the assumptions). They are attached to the chip code with `bind`, so the chip code is not edited.
+- The rules watch the command port into the RRAM memory, which every memory access has to go through. A counter row is any row at `0x603D_A000`–`0x603D_BFFF`.
+- H2a uses two helper registers that remember whether the current update has read yet, and which row it read: the hardware version of a ghost variable.
+- H3 (`props/rrc_key_props.sv`): the controller decides whether to refuse a write when it leaves idle, so a helper register keeps that decision and the rule checks it whenever a load or write reaches a key-slot row (`0x603F_xxxx`). The slot rules come from a closed lookup memory that is stubbed, so H3 holds for every possible rule table.
+
+## Assumptions
+
+- The RRAM memory itself, its SRAM buffer, the slot-rule lookup memory and the AXI bus bridge are closed, so they are replaced by stubs whose outputs are free. The memory is modelled only loosely: it answers "ready" only after a read and holds it for at least 2 RRAM clocks.
+- The chip is in normal user mode (no test or self-test modes), and starts in the idle state left after boot.
+- Clock settings as Xous uses them: the RRAM clock divider stays at its default (7), and the bus clock enable comes on at least once every 4 controller clocks.
+- Hardware counter events are off, and the core reset stays released after start-up. Both are also checked turned on, to 64 steps, and pass.
+- The system bus sends the controller only addresses in its own window, `0x6000_0000`–`0x607F_FFFF` (the bus map in `daric_cfg_pkg.sv`).
+
+## Gaps and findings
+
+- **Fixed harness bug (H3):** the bus write data is declared `bit`, so the empty bridge stub held it at 0 and no write command could ever be sent; the covers showed it. The stub now drives it freely, and H1/H2 were rerun with the fix.
+- **Note: the controller trusts the bus decoder for the top address bits.** Once write commands could carry data, H1 failed at step 10: a write command to `0x20BD_A400` lands on a counter row, because the row comes from address bits 21:10 while the "this is a counter" test looks at bits 23:16. The real bus never sends such an address (the RRAM window is 4 MB), so the checks now assume the bus window and H1/H2 pass again. It is a defence-in-depth gap, not a reachable bug.
+
+- **No proof for all time for H1 and H2a.** Failures that need more than 378 steps of history are not ruled out. The controller goes back to idle after each update, so this seems unlikely, but it isn't proven.
+- **"Old value" means what the memory returned.** The rules trust the closed memory to hand back the value it really stores.
+- **A counter at its 256-bit maximum wraps to 0.** Not flagged; it would take 2^256 updates.
+- **Finding: H2a depends on clock settings.** With a faster RRAM clock divider (`fastclock`, fails at step 18) or a bus clock enable that comes on too rarely (`slowbus`, fails at step 113), the controller can miss the memory's "ready" and write a value from an earlier read. Xous never changes the divider, so the signer is in the safe range.
+- **Note:** a second hardware counter event during an update rewrites the address in use (`rrc.sv:542`). It matters only if event-driven counter updates are used; the signer doesn't use them.

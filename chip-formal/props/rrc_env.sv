@@ -28,7 +28,10 @@ module rrc_env #(
     input logic trc_dout_ready_eco_undft,
     input bit  rramclk0,
     input wire [15:0] evin,
-    input bit  [4:0] rrcfd
+    input bit  [4:0] rrcfd,
+    input wire        ahb_hsel,
+    input wire [1:0]  ahb_htrans,
+    input wire [31:0] ahb_haddr
 );
     // Registers here are clocked by gclk; the sby script moves them to the
     // global clock, so they update at every model step.
@@ -139,6 +142,11 @@ module rrc_env #(
         // updates (evc.sv -> evin, enabled by rrccr[31:16]) do not fire.
         assume (evin == 16'h0);
 `endif
+
+        // The system bus sends this controller only its own window (daric_cfg_pkg.sv: RRAM at
+        // 0x6000_0000-0x603F_FFFF, info rows from 0x6040_0000). The controller itself ignores
+        // the top address bits, so without this a far-away address would alias a counter row.
+        if (ahb_hsel && ahb_htrans[1]) assume (ahb_haddr[31:23] == 9'h0C0);
 
         // The signer runs in user mode: no scan test, no self-test, no self-destruct mode.
         // (The published chip-mode codes are redacted, so the mode is fixed here, not derived.)

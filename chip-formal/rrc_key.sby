@@ -1,0 +1,57 @@
+# H3 on the RRAM controller (rrc.sv), starting right after boot. Tasks and results (baochip-1x 750f0e8):
+#   bmc   - bounded check                                     PASS, 64 steps
+#   pdr   - unbounded proof by IC3/PDR                        not run (same design as rrc_counter, whose PDR did not converge)
+#   cover - reach the covers, so the checks are not vacuous   all reached (steps 7, 10, 12)
+[tasks]
+bmc
+pdr
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 64
+pdr: mode prove
+cover: mode cover
+cover: depth 64
+multiclock on
+
+[engines]
+bmc: smtbmc bitwuzla
+pdr: abc pdr
+cover: smtbmc bitwuzla
+
+[script]
+plugin -i slang
+read_slang --single-unit --allow-toplevel-iface-ports -Iincdir --top rrc axi_pkg.sv daric_cfg_pkg.sv gnrl_sramc_pkg.sv amba_interface_def.sv jtag_interface_def.sv nvrcfgs.sv cms_patched.sv rrc_pkg.sv ahb_sfr.sv amba_components.sv gnrl_sync.sv clock_cells_formal.sv ram_1rw_s.sv stubs_rrc.sv unit_imports.sv rrc.sv rrc_env.sv rrc_key_props.sv bind_key.sv
+hierarchy -top rrc
+# Post-boot start: the boot loader and the rule registers it loaded have free start values.
+setattr -unset init w:brfsm w:brdone w:bridx_org w:bridx_acv w:brdatreg w:brfsm_reg
+proc
+# slang flattens the design; the env and property FFs clocked by u_*.gclk move to the global clock (every model step).
+formalff -clk2ff w:*.gclk %co1:+[CLK] w:*.gclk %d
+setattr -unset replaced_by_gclk w:*.gclk
+connect -set u_env.gclk 1'b0
+setundef -undriven -anyseq
+prep -top rrc
+
+[files]
+incdir/template.sv env/template.sv
+baochip-1x/rtl/ips/axi-master/src/axi_pkg.sv
+baochip-1x/rtl/asic_top/rtl/daric_cfg_pkg.sv
+baochip-1x/rtl/modules/common/rtl/gnrl_sramc_pkg.sv
+baochip-1x/rtl/modules/common/rtl/amba_interface_def.sv
+baochip-1x/rtl/modules/common/rtl/jtag_interface_def.sv
+baochip-1x/rtl/modules/sysctrl/rtl/nvrcfgs.sv
+env/cms_patched.sv
+baochip-1x/rtl/modules/rrc/rtl/rrc_pkg.sv
+baochip-1x/rtl/modules/amba/rtl/ahb_sfr.sv
+baochip-1x/rtl/modules/amba/rtl/amba_components.sv
+baochip-1x/rtl/modules/common/rtl/gnrl_sync.sv
+env/clock_cells_formal.sv
+baochip-1x/rtl/modules/bio_bdma/rtl/ram_1rw_s.sv
+env/stubs_rrc.sv
+env/unit_imports.sv
+baochip-1x/rtl/modules/rrc/rtl/rrc.sv
+props/rrc_env.sv
+props/rrc_key_props.sv
+props/bind_key.sv
