@@ -25,8 +25,9 @@ Run with `./run.sh <file>.sby <task>`, for example `./run.sh rrc_key.sby bmc`.
 | **H6** | With every voltage sensor's reset enabled, an alarm resets the chip; and masking one sensor leaves the others able to reset it. | First part **proven for all time**; second part **fails at step 8** (expected finding, `sensorc.sby`) |
 | **H7** | Every memory access the crypto engine's check refuses raises the error flag. | **Fails at step 2** (expected finding); the flag is **proven never to rise**; a refused read **provably** returns zeros (`scedma_ac.sby`) |
 | **H8** | A stuck noise source is caught: L+1 repeats of the previous random bit raise the health-test error, and it never rises otherwise. | **Proven for all time**, every L (`healthtest.sby`) |
+| **H9** | The health-test error reaches software: after an error, the error count in the status register stays non-zero until software restarts the TRNG, or the overflow flag fires. | **Proven for all time** (`trng.sby`) |
 
-All covers are reached: a counter load (step 25), a counter write (step 41), a normal write (step 44), the boot loader reading (step 16), a refused key read (step 7), a refused key write (step 10), an allowed key write (step 12) a read of a trusted key slot (step 27) a trust bit set in secure mode (step 3) an alarm resetting the chip (step 10) a refused crypto memory read (step 2) and a stuck noise source caught (step 6).
+All covers are reached: a counter load (step 25), a counter write (step 41), a normal write (step 44), the boot loader reading (step 16), a refused key read (step 7), a refused key write (step 10), an allowed key write (step 12) a read of a trusted key slot (step 27) a trust bit set in secure mode (step 3) an alarm resetting the chip (step 10) a refused crypto memory read (step 2) a stuck noise source caught (step 6) and two errors counted for software (step 9).
 
 ## The rules
 
@@ -39,6 +40,7 @@ All covers are reached: a counter load (step 25), a counter write (step 41), a n
 - H6 (`props/sensorc_props.sv`, `sensorc.sby`): bound into `sensorc`, which is the top module, so its register bus and the sensor inputs are free. Two helper registers carry "an alarm with every reset enabled" across the two clock edges the reset takes to come out. Only power-on resets this block (`secsub.sv:73`), so the masks survive the system reset the alarm causes (`sysctrl.sv:794`).
 - H7 (`props/scedma_ac_props.sv`, `scedma_ac.sby`): a standalone check of `scedma_ac` with every input free (any rules, any requests on all 8 channels). "Refused" is read off the module's own outputs: a request that came in but was not passed on to memory.
 - H8 (`props/healthtest_props.sv`, `healthtest.sby`): bound into `healthtest`, with the noise bits, their valid strobe and the run length L free, and the test enabled. A ghost counter counts valid samples in a row that repeat the previous one; the rules tie the error flag to that count in both directions.
+- H9 (`props/trng_props.sv`, `trng.sby`): bound into `trng.sv` itself. Its analog entropy cells, random core and DMA channel are stubbed (`env/stubs_trng.sv`), so the health-test error is a free input. Ghost registers remember that an error rose and that the overflow flag fired since the last restart.
 
 ## Assumptions
 
@@ -57,6 +59,7 @@ All covers are reached: a counter load (step 25), a counter write (step 41), a n
 - **Finding: trust outlives secure mode (H5).** The trust bits are reset only by the chip reset (`sce.sv:298`), not by the reset `sce_sec` raises when secure mode ends (`sce_sec.sv:83`). In the counterexample key 1 is proven in secure mode, the engine drops to normal mode, and the bit is still set: key slots linked to key 1 stay usable outside secure mode.
 - **Finding: one masked sensor disables the whole tamper reset (H6).** `sensorc.sv` builds the reset as `cr_vdmask1 ? '1 : ~vdflag`, testing the 8-bit mask as one condition, so any mask bit set turns off the reset for every sensor. Software that masks one noisy sensor silently loses voltage-tamper reset on all of them.
 - **Finding: the crypto memory-access error flag is dead logic (H7).** `scedma_ac.sv:60` computes the error from the request after it has already been masked (`chnloutreq.segrd & ~chnlac`, where `chnloutreq.segrd = segrd & chnlac`), so the flag can never rise; this is proven for all time. Refused accesses are still blocked and return zeros (also proven); software just never learns of them.
+- **Note: the TRNG error is a count, not a sticky flag (H9).** Software sees the number of errors since the last restart (status bits 27:16), and an overflow flag after 4095 of them. An error that rises in the same cycle software restarts the TRNG is not counted. These checks don't cover whether the TRNG stops handing out random data after an error.
 - **Note: the always-trusted key is 255, not 127.** `sce_ts` ties its top bit to 1, and the chip builds it with 256 bits, so key id 255 is always trusted; the wiki says 127.
 - **No proof for all time for H1–H4.** H1 and H2a have no failure in 378 PDR steps; H3 and H4 were checked to 64 steps. Failures that need a longer history are not ruled out. The controller goes back to idle after each update, so this seems unlikely, but it isn't proven.
 - **"Old value" means what the memory returned.** The rules trust the closed memory to hand back the value it really stores.
