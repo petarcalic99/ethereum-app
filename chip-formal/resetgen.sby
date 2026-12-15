@@ -1,0 +1,41 @@
+# H10 on the core reset generator (resetgen in sysctrl/rtl/sysctrl.sv). Tasks and results (baochip-1x 750f0e8):
+#   bmc   - bounded check                                     PASS, 20 steps
+#   prove - unbounded proof by k-induction (with helper facts) PASS (proven for all steps)
+#   pdr   - unbounded proof by IC3/PDR                        did not converge (frame 904, stopped)
+#   cover - reach the cover, so the check is not vacuous      reached (step 7)
+[tasks]
+bmc
+prove
+pdr
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 20
+prove: mode prove
+prove: depth 4
+pdr: mode prove
+cover: mode cover
+cover: depth 12
+
+[engines]
+bmc: smtbmc bitwuzla
+prove: smtbmc bitwuzla
+pdr: abc pdr
+cover: smtbmc bitwuzla
+
+[script]
+plugin -i slang
+read_slang --single-unit -Wno-implicit-port-type-mismatch -Iincdir --top h10_top axi_pkg.sv daric_cfg_pkg.sv amba_interface_def.sv apb_sfr.sv cms_patched.sv nvrcfgs.sv sysctrl.sv resetgen_props.sv
+prep -top h10_top
+
+[files]
+incdir/template.sv env/template.sv
+baochip-1x/rtl/ips/axi-master/src/axi_pkg.sv
+baochip-1x/rtl/asic_top/rtl/daric_cfg_pkg.sv
+baochip-1x/rtl/modules/common/rtl/amba_interface_def.sv
+baochip-1x/rtl/modules/amba/rtl/apb_sfr.sv
+env/cms_patched.sv
+baochip-1x/rtl/modules/sysctrl/rtl/nvrcfgs.sv
+baochip-1x/rtl/modules/sysctrl/rtl/sysctrl.sv
+props/resetgen_props.sv
