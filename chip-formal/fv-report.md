@@ -24,8 +24,9 @@ Run with `./run.sh <file>.sby <task>`, for example `./run.sh rrc_key.sby bmc`.
 | **H5** | When the crypto engine leaves secure mode, every proven key is forgotten. | **Fails at step 4** (expected finding, `sce_ts.sby`) |
 | **H6** | With every voltage sensor's reset enabled, an alarm resets the chip; and masking one sensor leaves the others able to reset it. | First part **proven for all time**; second part **fails at step 8** (expected finding, `sensorc.sby`) |
 | **H7** | Every memory access the crypto engine's check refuses raises the error flag. | **Fails at step 2** (expected finding); the flag is **proven never to rise**; a refused read **provably** returns zeros (`scedma_ac.sby`) |
+| **H8** | A stuck noise source is caught: L+1 repeats of the previous random bit raise the health-test error, and it never rises otherwise. | **Proven for all time**, every L (`healthtest.sby`) |
 
-All covers are reached: a counter load (step 25), a counter write (step 41), a normal write (step 44), the boot loader reading (step 16), a refused key read (step 7), a refused key write (step 10), an allowed key write (step 12) a read of a trusted key slot (step 27) a trust bit set in secure mode (step 3) an alarm resetting the chip (step 10) and a refused crypto memory read (step 2).
+All covers are reached: a counter load (step 25), a counter write (step 41), a normal write (step 44), the boot loader reading (step 16), a refused key read (step 7), a refused key write (step 10), an allowed key write (step 12) a read of a trusted key slot (step 27) a trust bit set in secure mode (step 3) an alarm resetting the chip (step 10) a refused crypto memory read (step 2) and a stuck noise source caught (step 6).
 
 ## The rules
 
@@ -37,6 +38,7 @@ All covers are reached: a counter load (step 25), a counter write (step 41), a n
 - H5 (`props/sce_ts_props.sv`, `sce_ts.sby`): a small standalone check of `sce_ts` (in `sce_sec.sv`), wired as `sce.sv:294` wires it and with the chip's 256 trust bits (`soc_coresub.sv:517`). Every input is free; the chip reset fires once at the start.
 - H6 (`props/sensorc_props.sv`, `sensorc.sby`): bound into `sensorc`, which is the top module, so its register bus and the sensor inputs are free. Two helper registers carry "an alarm with every reset enabled" across the two clock edges the reset takes to come out. Only power-on resets this block (`secsub.sv:73`), so the masks survive the system reset the alarm causes (`sysctrl.sv:794`).
 - H7 (`props/scedma_ac_props.sv`, `scedma_ac.sby`): a standalone check of `scedma_ac` with every input free (any rules, any requests on all 8 channels). "Refused" is read off the module's own outputs: a request that came in but was not passed on to memory.
+- H8 (`props/healthtest_props.sv`, `healthtest.sby`): bound into `healthtest`, with the noise bits, their valid strobe and the run length L free, and the test enabled. A ghost counter counts valid samples in a row that repeat the previous one; the rules tie the error flag to that count in both directions.
 
 ## Assumptions
 
