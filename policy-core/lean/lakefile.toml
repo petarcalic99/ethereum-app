@@ -13,3 +13,4 @@ name = "PolicyCore"
 # Hand-written theorems about the generated code.
 [[lean_lib]]
 name = "Proofs"
+roots = ["Basics", "Decoding", "Proofs"]
