@@ -31,6 +31,18 @@ Run with `./run.sh <file>.sby <task>`, for example `./run.sh rrc_key.sby bmc`.
 
 All covers are reached: a counter load (step 25), a counter write (41), a normal write (44), the boot loader reading (16), a refused key read (7), a refused key write (10), an allowed key write (12), a read of a trusted key slot (27), a trust bit set in secure mode (3), an alarm resetting the chip (10), a refused crypto memory read (2), a stuck noise source caught (6), two errors counted for software (9), the core held in reset by the watchdog (7) and a broken mesh line raising the alarm (4).
 
+## Context
+
+The signer runs on the Baochip-1x, and some of its safety comes from the chip rather than from its own code. The policy code (proved in Lean) decides whether a transaction may be signed. But that decision is only worth something if the chip keeps the pieces it relies on safe:
+
+- **Memory guards:** the chip's built-in memory (RRAM) has a controller that keeps the one-way counters holding the signer's spending budget and config version (H1, H2), and the slots holding keys and the signer's seed (H3, H4). It decides who may read or write each slot.
+- **Crypto engine:** has a "secure mode" and remembers which keys have been proven trusted; some slots open only for trusted keys (H5, H7).
+- **Tamper sensors:** voltage sensors catch glitching attacks (H6), and a wire mesh over the chip catches physical probing (H11).
+- **Random numbers:** the hardware random generator checks itself for a stuck noise source and tells software (H8, H9). Keys are made from it.
+- **Watchdog:** resets the CPU if the software hangs (H10).
+
+All of this is open hardware code (SystemVerilog), so instead of trusting the datasheet we can check the code itself. The properties above say what each piece should do; the findings below are where the code does something else. We checked the hardware code only: what the CPU, Xous and the signer's firmware do with it is outside these checks, except where a finding says it was read by hand.
+
 ## Findings
 
 Each finding is a place where the chip's code does not do what a property asks. Each comes with a concrete failing trace from the solver, or a proof that the flaw is always there.
