@@ -1,0 +1,43 @@
+# H7 on the crypto engine's memory access check (scedma_ac.sv). Tasks and results (baochip-1x 750f0e8):
+#   bmc      - bounded check of H7b (refused read returns zeros)   PASS, 6 steps
+#   pdr      - unbounded proof of H7b                               PASS (proven for all steps)
+#   cover    - covers: a blocked read; the error flag rising        blocked read reached (step 2); error flag unreached
+#   errflag  - bmc of H7 (refused access raises the error flag)     FAIL h7_error_raised, step 2 (expected finding)
+#   flagdead - proof that the error flags never rise                PASS (proven for all steps)
+[tasks]
+bmc main
+pdr main
+cover main
+errflag
+flagdead
+
+[options]
+bmc: mode bmc
+bmc: depth 6
+cover: mode cover
+cover: depth 6
+pdr: mode prove
+errflag: mode bmc
+errflag: depth 6
+flagdead: mode prove
+
+[engines]
+bmc: smtbmc bitwuzla
+pdr: abc pdr
+cover: smtbmc bitwuzla
+errflag: smtbmc bitwuzla
+flagdead: abc pdr
+
+[script]
+plugin -i slang
+main: read_slang --single-unit -Iincdir --top h7_top gnrl_sramc_pkg.sv scedma_pkg.sv scedma_ac.sv scedma_ac_props.sv
+flagdead: read_slang -DFLAGDEAD --single-unit -Iincdir --top h7_top gnrl_sramc_pkg.sv scedma_pkg.sv scedma_ac.sv scedma_ac_props.sv
+errflag: read_slang -DERRFLAG --single-unit -Iincdir --top h7_top gnrl_sramc_pkg.sv scedma_pkg.sv scedma_ac.sv scedma_ac_props.sv
+prep -top h7_top
+
+[files]
+incdir/template.sv env/template.sv
+baochip-1x/rtl/modules/common/rtl/gnrl_sramc_pkg.sv
+baochip-1x/rtl/modules/crypto_top/rtl/scedma_pkg.sv
+baochip-1x/rtl/modules/crypto_top/rtl/scedma_ac.sv
+props/scedma_ac_props.sv

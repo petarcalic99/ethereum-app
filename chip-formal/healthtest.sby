@@ -1,0 +1,30 @@
+# H8 on the TRNG health test (crypto_trng/rtl/healthtest.v). Tasks and results (baochip-1x 750f0e8):
+#   bmc   - bounded check                                     PASS, 20 steps
+#   pdr   - unbounded proof by IC3/PDR                        PASS (proven for all steps, every run length)
+#   cover - reach the cover, so the check is not vacuous      reached (step 6)
+[tasks]
+bmc
+pdr
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 20
+pdr: mode prove
+cover: mode cover
+cover: depth 20
+
+[engines]
+bmc: smtbmc bitwuzla
+pdr: abc pdr
+cover: smtbmc bitwuzla
+
+[script]
+plugin -i slang
+read_slang --single-unit --top healthtest healthtest.v healthtest_props.sv bind_healthtest.sv
+prep -top healthtest
+
+[files]
+baochip-1x/rtl/modules/crypto_trng/rtl/healthtest.v
+props/healthtest_props.sv
+props/bind_healthtest.sv

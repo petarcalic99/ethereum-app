@@ -1,0 +1,41 @@
+# H9 on the TRNG status registers (crypto_top/rtl/trng.sv). Tasks and results (baochip-1x 750f0e8):
+#   bmc   - bounded check                                     PASS, 20 steps
+#   pdr   - unbounded proof by IC3/PDR                        PASS (proven for all steps)
+#   cover - reach the cover, so the check is not vacuous      reached (step 9)
+[tasks]
+bmc
+pdr
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 20
+pdr: mode prove
+cover: mode cover
+cover: depth 20
+multiclock on
+
+[engines]
+bmc: smtbmc bitwuzla
+pdr: abc pdr
+cover: smtbmc bitwuzla
+
+[script]
+plugin -i slang
+read_slang --single-unit --allow-toplevel-iface-ports -Wno-implicit-port-type-mismatch -Iincdir --top trng amba_interface_def.sv apb_sfr.sv gnrl_sramc_pkg.sv scedma_pkg.sv clock_cells_formal.sv stubs_trng.sv trng.sv trng_props.sv bind_trng.sv
+hierarchy -top trng
+proc
+setundef -undriven -anyseq
+prep -top trng
+
+[files]
+incdir/template.sv env/template.sv
+baochip-1x/rtl/modules/common/rtl/amba_interface_def.sv
+baochip-1x/rtl/modules/amba/rtl/apb_sfr.sv
+baochip-1x/rtl/modules/common/rtl/gnrl_sramc_pkg.sv
+baochip-1x/rtl/modules/crypto_top/rtl/scedma_pkg.sv
+env/clock_cells_formal.sv
+env/stubs_trng.sv
+baochip-1x/rtl/modules/crypto_top/rtl/trng.sv
+props/trng_props.sv
+props/bind_trng.sv

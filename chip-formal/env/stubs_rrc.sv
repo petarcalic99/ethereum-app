@@ -20,5 +20,8 @@ module trbcx1r32_daric_wrapper (
   input [39:0] rrsub_size_test);
 endmodule
 // Arm CM7AAB AXI->AHB bridge is closed; stub leaves the AHB master side undriven (free bus master in formal)
+// hwdata is declared 'bit' in ahbif, so left undriven it would stay 0: drive it from a free signal.
 module axi_ahb_bdg #(parameter AW = 32, parameter DW = 64) (input logic clk, input logic resetn, axiif.slave axislave, ahbif.master ahbmaster);
+    logic [DW-1:0] free_hwdata;
+    assign ahbmaster.hwdata = free_hwdata;
 endmodule

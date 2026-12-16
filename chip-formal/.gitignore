@@ -5,3 +5,7 @@
 baochip-1x
 rrc_*/
 status.sqlite
+*_errflag/
+*_flagdead/
+*_maskone/
+*_fetch/

@@ -1,0 +1,46 @@
+# H6 on the voltage-sensor controller (sensorc.sv). Tasks and results (baochip-1x 750f0e8):
+#   bmc     - bounded check of H6                             PASS, 30 steps
+#   pdr     - unbounded proof of H6 by IC3/PDR                PASS (proven for all steps)
+#   cover   - reach the cover, so the check is not vacuous    reached (step 10)
+#   maskone - bmc of H6b (mask one sensor, others still reset) FAIL h6_others_still_reset, step 8 (expected finding)
+[tasks]
+bmc main
+pdr main
+cover main
+maskone
+
+[options]
+bmc: mode bmc
+bmc: depth 30
+pdr: mode prove
+cover: mode cover
+cover: depth 30
+maskone: mode bmc
+maskone: depth 30
+multiclock on
+
+[engines]
+bmc: smtbmc bitwuzla
+pdr: abc pdr
+cover: smtbmc bitwuzla
+maskone: smtbmc bitwuzla
+
+[script]
+plugin -i slang
+main: read_slang --single-unit --allow-toplevel-iface-ports -Wno-implicit-port-type-mismatch -Iincdir --top sensorc amba_interface_def.sv apb_sfr.sv sensorc.sv sensorc_props.sv bind_sensorc.sv
+maskone: read_slang -DMASK_ONE --single-unit --allow-toplevel-iface-ports -Wno-implicit-port-type-mismatch -Iincdir --top sensorc amba_interface_def.sv apb_sfr.sv sensorc.sv sensorc_props.sv bind_sensorc.sv
+hierarchy -top sensorc
+proc
+formalff -clk2ff w:*.gclk %co1:+[CLK] w:*.gclk %d
+setattr -unset replaced_by_gclk w:*.gclk
+connect -set u_h6.gclk 1'b0
+setundef -undriven -anyseq
+prep -top sensorc
+
+[files]
+incdir/template.sv env/template.sv
+baochip-1x/rtl/modules/common/rtl/amba_interface_def.sv
+baochip-1x/rtl/modules/amba/rtl/apb_sfr.sv
+baochip-1x/rtl/modules/sec/rtl/sensorc.sv
+props/sensorc_props.sv
+props/bind_sensorc.sv

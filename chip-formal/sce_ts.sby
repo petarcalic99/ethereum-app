@@ -1,0 +1,28 @@
+# H5 on the crypto engine's trust bits (sce_ts in sce_sec.sv). Tasks and results (baochip-1x 750f0e8):
+#   bmc   - bounded check                                     FAIL h5_trust_cleared, step 4 (expected finding)
+#   cover - reach the cover, so the check is not vacuous      reached (step 3)
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 10
+cover: mode cover
+cover: depth 10
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+plugin -i slang
+read_slang --single-unit -Iincdir --top h5_top axi_pkg.sv daric_cfg_pkg.sv amba_interface_def.sv sce_sec.sv sce_ts_props.sv
+prep -top h5_top
+
+[files]
+incdir/template.sv env/template.sv
+baochip-1x/rtl/ips/axi-master/src/axi_pkg.sv
+baochip-1x/rtl/asic_top/rtl/daric_cfg_pkg.sv
+baochip-1x/rtl/modules/common/rtl/amba_interface_def.sv
+baochip-1x/rtl/modules/crypto_top/rtl/sce_sec.sv
+props/sce_ts_props.sv
