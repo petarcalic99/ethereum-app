@@ -9,7 +9,8 @@
 //! * 27: the whitelisted address, written once.
 //!
 //! One-way counters: 128 config epoch, 129 button approvals, 130.. spend
-//! counters, a bank of `BANK` per asset; `spent = sum(counter - baseline)`.
+//! counters, a bank of `BANK` per asset position; `spent = sum(counter - baseline)`.
+//! A new policy moves the spending to its own asset positions by token.
 use ciborium::value::{Integer, Value};
 use policy_core::{self as pc, Addr, AssetRule, Config, Spent, MAX_ADDRS, MAX_ASSETS};
 use sha2::{Digest, Sha256};
@@ -75,14 +76,20 @@ pub fn read_policy(slots: &mut dyn Slots) -> Result<Option<(u32, Vec<u8>)>, &'st
     Ok(Some((epoch, blob)))
 }
 
-/// Store a new policy: the epoch counter first, then the blob, then the
-/// header. A power cut in between leaves the device locked, never on an older
-/// policy. `blob` must come from `encode_config`.
-pub fn write_policy(slots: &mut dyn Slots, counters: &mut dyn Counters, blob: &[u8]) -> Result<u32, &'static str> {
+/// Store a new policy: the epoch counter first, then the spending carried
+/// over, the blob, and the header. A power cut in between leaves the device
+/// locked, never on an older policy, and the next `set-policy` then starts
+/// with every budget used up. `blob` must be `encode_config(cfg)`.
+pub fn write_policy(slots: &mut dyn Slots, counters: &mut dyn Counters, cfg: &Config, blob: &[u8]) -> Result<u32, &'static str> {
+    let carried = carried_spending(slots, counters, cfg);
     if !counters.increment(EPOCH) {
         return Err("counter increment failed");
     }
     let epoch = counters.read(EPOCH).ok_or("counters unavailable")?;
+    refill(slots, counters)?;
+    for (asset, &units) in carried.iter().enumerate() {
+        charge(slots, counters, asset, units)?;
+    }
     for (i, chunk) in blob.chunks(32).enumerate() {
         let mut s = [0u8; 32];
         s[..chunk.len()].copy_from_slice(chunk);
@@ -99,6 +106,32 @@ pub fn write_policy(slots: &mut dyn Slots, counters: &mut dyn Counters, blob: &[
         return Err("slot write");
     }
     Ok(epoch)
+}
+
+/// The current spending, moved to the asset positions of `new` by token: the
+/// old units times the old unit, rounded up to the new unit, at most the new
+/// budget (enough to use it up). If the device is locked, or spending is
+/// recorded without a policy to say whose it is, every new budget starts used up.
+fn carried_spending(slots: &mut dyn Slots, counters: &mut dyn Counters, new: &Config) -> [u32; MAX_ASSETS] {
+    let used_up: [u32; MAX_ASSETS] =
+        core::array::from_fn(|j| if j < new.n_assets { new.assets[j].budget_units } else { 0 });
+    let (Some(epoch), Ok(spent)) = (counters.read(EPOCH), spent(slots, counters)) else { return used_up };
+    let old = match read_policy(slots) {
+        Ok(Some((e, blob))) if e == epoch => match decode_config(&blob) {
+            Ok(c) => c,
+            Err(_) => return used_up,
+        },
+        Ok(None) if spent.units == [0; MAX_ASSETS] => return [0; MAX_ASSETS],
+        _ => return used_up,
+    };
+    let mut out = [0; MAX_ASSETS];
+    for (j, rule) in new.assets[..new.n_assets].iter().enumerate() {
+        let Some(i) = old.assets[..old.n_assets].iter().position(|r| r.token == rule.token) else { continue };
+        let amount = (spent.units[i] as u128).checked_mul(old.assets[i].unit);
+        let units = amount.and_then(|a| pc::charge(a, rule.unit)).unwrap_or(u32::MAX);
+        out[j] = units.min(rule.budget_units);
+    }
+    out
 }
 
 pub fn whitelisted(slots: &mut dyn Slots) -> Result<Option<Addr>, &'static str> {
@@ -248,6 +281,18 @@ pub fn decode_config(blob: &[u8]) -> Result<Config, &'static str> {
             return Err("unsafe asset rule");
         }
     }
+    // one rule per token: spending is kept and carried over by token
+    let rules_set = &rules[..assets.len()];
+    if rules_set.iter().enumerate().any(|(i, r)| rules_set[..i].iter().any(|q| q.token == r.token)) {
+        return Err("duplicate token");
+    }
+    // fees are charged to the ETH budget: at most 100 increments, like a payment
+    let max_fee = amount(get(5)?).ok_or(BAD)?;
+    if let Some(eth) = rules_set.iter().find(|r| r.token.is_none()) {
+        if eth.unit.checked_mul(100).is_some_and(|m| max_fee > m) {
+            return Err("unsafe max fee");
+        }
+    }
     let (recipients, n_recipients) = addrs(3)?;
     let (spenders, n_spenders) = addrs(4)?;
     Ok(Config {
@@ -258,7 +303,7 @@ pub fn decode_config(blob: &[u8]) -> Result<Config, &'static str> {
         n_recipients,
         spenders,
         n_spenders,
-        max_fee: amount(get(5)?).ok_or(BAD)?,
+        max_fee,
         button_enabled: get(6)?.as_bool().ok_or(BAD)?,
     })
 }
@@ -387,5 +432,49 @@ mod tests {
         assert!(decode_config(&blob(200_000, 2)).is_err(), "cap above the button ceiling");
         assert!(decode_config(&blob(101_000, 2)).is_err(), "more than 100 increments per payment");
         assert!(decode_config(&blob(10_000, MAX_ADDRS + 1)).is_err(), "too many recipients");
+
+        let mut twice = decode_config(&blob(10_000, 2)).unwrap();
+        twice.assets[1] = AssetRule { token: None, unit: 1, per_tx_cap: 0, budget_units: 0, button_cap: 0 };
+        twice.n_assets = 2;
+        assert_eq!(decode_config(&encode_config(&twice)).err(), Some("duplicate token"));
+    }
+
+    #[test]
+    fn spending_follows_the_token_across_policies() {
+        let mut m = Mem { slots: vec![[0; 32]; 32] };
+        let mut c = C(vec![0; 256]);
+        let rule = |token, unit| AssetRule { token, unit, per_tx_cap: unit, budget_units: 50, button_cap: unit };
+        let usdc = Some([0x1c; 20]);
+        let policy = |assets: [AssetRule; 2]| {
+            let [a, b] = assets;
+            let filler = || rule(None, 1);
+            Config {
+                chain_id: 1,
+                assets: [a, b, filler(), filler()],
+                n_assets: 2,
+                recipients: [[0; 20]; MAX_ADDRS],
+                n_recipients: 0,
+                spenders: [[0; 20]; MAX_ADDRS],
+                n_spenders: 0,
+                max_fee: 0,
+                button_enabled: true,
+            }
+        };
+        let set = |m: &mut Mem, c: &mut C, cfg: &Config| write_policy(m, c, cfg, &encode_config(cfg)).unwrap();
+
+        // a fresh device has spent nothing
+        set(&mut m, &mut c, &policy([rule(None, 1_000), rule(usdc, 10)]));
+        assert_eq!(spent(&mut m, &mut c).unwrap().units, [0; MAX_ASSETS]);
+        charge(&mut m, &mut c, 0, 7).unwrap();
+        charge(&mut m, &mut c, 1, 3).unwrap();
+
+        // swapped, with a coarser ETH unit: 7 x 1000 wei is 4 units of 2000, rounded up
+        set(&mut m, &mut c, &policy([rule(usdc, 10), rule(None, 2_000)]));
+        assert_eq!(spent(&mut m, &mut c).unwrap().units, [3, 4, 0, 0]);
+
+        // interrupted after the epoch increment: locked, so the next policy starts used up
+        assert!(c.increment(EPOCH));
+        set(&mut m, &mut c, &policy([rule(usdc, 10), rule(None, 2_000)]));
+        assert_eq!(spent(&mut m, &mut c).unwrap().units, [50, 50, 0, 0]);
     }
 }

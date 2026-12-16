@@ -28,6 +28,8 @@ TIMEOUT_S = 5  # button timeout in the emulator (30 s on the device)
 
 SEPOLIA, MILLI = 11155111, 10**15
 USDC, ALICE, BOB, DEX, COLD, STRANGER = ("0x" + b * 20 for b in ("1c", "a1", "b0", "de", "c0", "66"))
+# Fees are charged to the ETH budget: at 20 gwei, 1 unit for a plain transfer (21k gas),
+# 2 for a token call (60k gas).
 POLICY = {
     "chain_id": SEPOLIA, "max_fee": 2 * MILLI, "button_enabled": True,
     "assets": [  # cap 10 units, budget 50, ceiling 100
@@ -177,17 +179,17 @@ def run(d, tmp):
     assert (p[8], p[11], p[9], p[10], ec.policy_json(p[7])) == (e0 + 1, False, [0, 0], ec.hexarg(COLD), POLICY), p
 
     print("payments")
-    signed(d.tx(ALICE, 5 * MILLI, legacy=True), "0.005 ETH to a listed recipient (legacy tx)")
+    signed(d.tx(ALICE, 5 * MILLI, legacy=True), "0.005 ETH to a listed recipient (legacy tx): 5 units and 1 for the fee")
     d.note("don't press: this one waits for the timeout")
     refused(d.tx(ALICE, 20 * MILLI), 1, "AboveTxCap", "0.02 ETH, nobody presses")
     signed(d.tx(ALICE, 20 * MILLI, press_s=SHORT), "0.02 ETH with a press")
     refused(d.tx(ALICE, 200 * MILLI, press_s=SHORT), 7, "AboveButtonCap", "0.2 ETH, even with a press")
-    for _ in range(4):
+    for _ in range(3):
         signed(d.tx(BOB, 10 * MILLI), "0.01 ETH")
+    signed(d.tx(USDC, data=erc20(TRANSFER, BOB, 7 * 10**6)), "7 USDC transfer, its fee charged to ETH")
+    assert d.policy()[9] == [41, 7], "presses are not charged, automatic payments and their fees are"
     d.note("don't press: this one waits for the timeout")
-    refused(d.tx(BOB, 10 * MILLI), 1, "BudgetExhausted", "a fifth 0.01 ETH")
-    signed(d.tx(USDC, data=erc20(TRANSFER, BOB, 7 * 10**6)), "7 USDC transfer")
-    assert d.policy()[9] == [45, 7], "presses are not charged, automatic payments are"
+    refused(d.tx(BOB, 10 * MILLI), 1, "BudgetExhausted", "0.01 ETH: 10 units and the fee don't fit in the 9 left")
     d.note("don't press: this one waits for the timeout")
     refused(d.tx(STRANGER, MILLI), 1, "RecipientNotAllowed", "0.001 ETH to an unknown address")
 
@@ -203,14 +205,28 @@ def run(d, tmp):
     signed(d.tx(COLD, 1000 * MILLI, press_s=SHORT), "1 ETH to the whitelisted address with a press")
     refused(d.tx(COLD, 1000 * MILLI, fee_gwei=1000, press_s=SHORT), 7, "FeeTooHigh", "the same with a 0.021 ETH fee")
 
-    print("refill and config rollback")
+    print("refill and config change")
     signed(d.command({1: 4}, press_s=LONG), "refill-budget, long press")
     assert d.policy()[9] == [0, 0]
     signed(d.tx(BOB, 10 * MILLI), "0.01 ETH after the refill")
+    signed(d.tx(USDC, data=erc20(TRANSFER, ALICE, 3 * 10**6)), "3 USDC")
+    assert d.policy()[9] == [13, 3]
     old_slots = None if d.hid else open(d.slots, "rb").read()
-    strict = dict(POLICY, button_enabled=False)
-    signed(d.command({1: 3, 7: ec.policy_blob(strict)}, press_s=LONG), "set-policy with the button disabled")
+    strict = dict(POLICY, button_enabled=False, assets=POLICY["assets"][::-1])
+    signed(d.command({1: 3, 7: ec.policy_blob(strict)}, press_s=LONG), "set-policy: USDC first, button disabled")
+    p = d.policy()
+    assert (ec.policy_json(p[7]), p[9]) == (strict, [3, 13]), "spending follows the token, not the position"
     refused(d.tx(ALICE, 20 * MILLI), 7, "AboveTxCap", "0.02 ETH, refused at once")
+
+    print("zero-value spam")
+    spam = [d.tx(ALICE, 0) for _ in range(18)]
+    signed(all(spam) or None, "18 zero-value payments: 1 unit and 1 fee unit each")
+    refused(d.tx(ALICE, 0), 7, "BudgetExhausted", "a 19th: 49 of the 50 ETH units are used")
+    refused(d.tx(USDC, data=erc20(TRANSFER, ALICE, 0)), 7, "BudgetExhausted", "a 0 USDC transfer: no room for its fee")
+    refused(d.tx(USDC, data=erc20(APPROVE, STRANGER, 0)), 7, "BudgetExhausted", "a revoke: no room for its fee")
+    assert d.policy()[9] == [3, 49]
+
+    print("config rollback")
     if d.hid:
         p = d.policy()
         assert (p[8], p[11]) == (e0 + 2, False), p
