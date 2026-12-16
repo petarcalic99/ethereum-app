@@ -51,20 +51,22 @@ Each finding is a place where the chip's code does not do what a property asks. 
 ### F2. Trust survives leaving secure mode (H5)
 
 - **Context:** The crypto engine has a secure mode for sensitive work. While in it, software can prove that a key is trusted, which unlocks the memory slots linked to that key.
-- **Property:** when the crypto engine leaves secure mode, every key it had proven trusted is forgotten.
-- **Finding:** the trust bits are only cleared by a full chip reset (`sce.sv:298`), not by the reset that runs when secure mode ends (`sce_sec.sv:83`). In the trace, a key is proven trusted in secure mode, the engine drops back to normal mode, and the key is still trusted.
+- **Property:** when the crypto engine leaves secure mode, every key it had proven trusted is forgotten. This comes from the wiki; no chip document we found says trust should end with secure mode.
+- **Finding:** the trust bits are only cleared by a full chip reset (`sce.sv:298`), not by the reset that runs when secure mode ends (`sce_sec.sv:83`). In the trace, a key is proven trusted in secure mode, the engine drops back to normal mode, and the key is still trusted. The rest of the crypto engine *is* reset on leaving secure mode, so keeping trust looks like a deliberate choice: trust can still be withdrawn one key at a time by a failed proof in secure mode.
 - **What it breaks:** H5, and through it the guarantee H4 gives: key slots linked to that key stay unlocked outside secure mode.
-- **In practice:** code running in normal mode can keep using keys that were only meant to be used inside secure mode, until the next chip reset. If normal-mode software is compromised, it can use the signing key.
-- **Fix:** firmware resets the chip, or clears the trust bits another way, whenever the crypto engine leaves secure mode. In a future chip, wire the secure-mode-exit reset from `sce_sec` into `sce_ts`, so trust is cleared automatically.
+- **In practice:** code running in normal mode can keep using key slots unlocked during secure mode, until the next chip reset. The signer is not affected: it keeps its seed in a data slot (`0x603E`), whose rules don't use trust at all (`rrc.sv:723`).
+- **Severity:** low, and possibly intended. It only matters if a future design keeps the signing key in a key slot unlocked through secure mode, and even then an attacker first needs their own code on the device.
+- **Fix:** first ask the chip makers whether this is intended. If trust should end with secure mode, firmware resets the chip, or clears the trust bits another way, whenever the crypto engine leaves secure mode. In a future chip, wire the secure-mode-exit reset from `sce_sec` into `sce_ts`, so trust is cleared automatically.
 
 ### F3. Masking one voltage sensor turns all of them off (H6)
 
-- **Context:** The chip has voltage sensors that catch glitching: an attacker briefly drops the supply voltage to make the chip skip an instruction. When a sensor fires, the chip resets. Software can mask sensors that misfire.
+- **Context:** The chip has voltage sensors that catch glitching: an attacker briefly drops the supply voltage to make the chip skip an instruction. When a sensor fires, the chip can reset itself or just interrupt the software; a mask register picks which.
 - **Property:** each voltage sensor can reset the chip on an alarm, and masking one sensor leaves the others working.
 - **Finding:** the reset is built as "if any mask bit is set, no reset at all" (`sensorc.sv`). The 8 mask bits are tested as one switch, not one per sensor.
 - **What it breaks:** the second half of H6. The first half is fine: with no mask bit set, an alarm always resets the chip (proven for all time).
-- **In practice:** voltage sensors catch glitching attacks, where an attacker briefly drops the supply to make the chip skip a check, such as the signer's policy check. If software masks one noisy sensor, the chip silently stops resetting on *any* voltage alarm.
-- **Fix:** firmware never sets any mask bit. In a future chip, apply the mask per sensor (an alarm resets unless *its own* mask bit is set) instead of using the whole mask as one switch.
+- **In practice:** today this flaw doesn't bite. The mask starts with every bit set (`sensorc.sv:68`), so the reset is off by default. Boot0 turns it on only in "paranoid mode", an opt-in one-way counter, and then clears every bit (`hardening.rs:159`); nothing in Xous sets just one bit. Without paranoid mode, a glitch only raises an interrupt that software has to handle, which is a weaker defence against an attacker holding the device.
+- **Severity:** low today, a trap for future firmware: anyone masking one noisy sensor would silently lose the glitch reset on all of them. The more practical point for the signer is to run with paranoid mode on. This is the only finding that needs no code on the device, just physical access.
+- **Fix:** turn on paranoid mode for the signer (and check it at start, as it already does for bootwait), and never set a single mask bit. In a future chip, apply the mask per sensor (an alarm resets unless *its own* mask bit is set) instead of using the whole mask as one switch.
 
 ### F4. The crypto engine's access-error flag can never rise (H7)
 
@@ -73,6 +75,7 @@ Each finding is a place where the chip's code does not do what a property asks. 
 - **Finding:** the flag is computed from the request *after* the refused part has already been removed (`scedma_ac.sv:60`), so it is always 0. This is proven for all time.
 - **What it breaks:** H7's reporting half. The protection itself works: a refused read is blocked and returns zeros (also proven for all time).
 - **In practice:** no data leaks, but software is never told that the crypto engine tried to touch memory it should not. A misconfigured or attacked crypto program goes unnoticed.
+- **Severity:** low. The memory is still protected; only the alarm is missing.
 - **Fix:** firmware doesn't rely on this flag and checks the crypto engine's memory rules itself before starting a job. In a future chip, compute the flag from the request *before* the refused part is removed (`segrd & ~chnlac`).
 
 ### F5. A counter update can write a stale value with other clock settings (H2a)
@@ -82,6 +85,7 @@ Each finding is a place where the chip's code does not do what a property asks. 
 - **Finding:** if the memory clock is made faster than the default, or the bus clock comes too rarely, the controller can miss the memory's "ready" signal and write a value from an earlier read (traces at steps 18 and 113).
 - **What it breaks:** H2a, and with it H1: a counter could repeat or go back to an older value.
 - **In practice:** the signer's spending budget and config version live in these counters, so a counter going back would allow replaying an old budget. Xous never changes these clock settings, so the signer is safe today.
+- **Severity:** low today. Changing the settings needs a firmware bug or attacker code on the device, and such code could already read the seed through the keystore (see F1). If it did happen, a counter going back would be serious for the budget.
 - **Fix:** firmware never changes the memory clock divider or the bus clock settings, ideally with a check at boot that they are still the defaults. In a future chip, make the controller hold the memory's "ready" until it has been seen, so no clock setting can make it miss it.
 
 ### F6. The memory controller trusts the bus to send only valid addresses (H1)
@@ -91,6 +95,7 @@ Each finding is a place where the chip's code does not do what a property asks. 
 - **Finding:** the controller picks the memory row from some address bits and decides "is this a counter?" from others. An address outside the memory's window can therefore write a counter row while being treated as a normal write. The solver found this at step 10.
 - **What it breaks:** H1, but only for addresses the real bus never sends (the memory window is 4 MB, and the bus decoder routes only that window here). With the bus window assumed, H1 holds again.
 - **In practice:** not reachable on the chip as built. It is a missing safety net: if the bus decoder were ever changed or faulted, counters would lose their protection.
+- **Severity:** none in practice; a hardening point for a future chip.
 - **Fix:** nothing needed for the signer. In a future chip, decide "is this a counter?" from the same address bits that pick the row, or refuse any address outside the memory's window.
 
 ### Smaller notes
