@@ -15,7 +15,8 @@ Messages are `length (u32 BE) || type || CBOR`; see [`protocol.cddl`](protocol.c
 * Sign requests go through the spending policy (`../policy-core`): payments within the caps and budget
   are signed at once, others wait for a button press, and messages, unknown calls and anything above the
   button ceiling are refused. `set-policy`, `refill-budget` and `set-whitelisted` need a long press. The
-  device signs nothing until a policy is set; its counters and button aren't wired on the board yet.
+  device signs nothing until a policy is set. On the board the budget lives in the keystore's one-way
+  counters and the button sits between PB4 and ground.
 * In the emulator, `tools/press.py [--long]` presses the button and `tools/e2e_policy.py` plays the demo
   session end to end.
 * The address at `m/44'/60'/0'/0/0` is logged at boot (serial console).
@@ -37,8 +38,8 @@ cargo xtask dabao-emu ../ethereum-app/dabao-app-eth-burner/target/release/eth-bu
 tools/eth_client.py get-version
 tools/eth_client.py get-address "m/44'/60'/0'/0/0"
 tools/eth_client.py sign-tx --expect <the address logged at boot>
-tools/eth_client.py sign-typed-data mail --expect <address>    # EIP-712; also `group` or a JSON file
-tools/eth_client.py sign-message 'Hello' --expect <address>    # EIP-191; also siwe or 0xHEX
+tools/eth_client.py sign-typed-data mail --expect <address>    # EIP-712: refused by the policy
+tools/eth_client.py sign-message 'Hello' --expect <address>    # EIP-191: refused by the policy
 
 # device image: the app path must come before the flags
 cargo xtask dabao ../ethereum-app/dabao-app-eth-burner/target/riscv32imac-unknown-xous-elf/release/eth-burner \

@@ -11,12 +11,12 @@ The properties checked are the ones in the personal wiki (`policy-signer-propert
 
 **Policy: 11 of 12 properties proven, the last one tested.**
 
-The policy is the signer's money logic. For every transaction the laptop sends, it decides whether the Dabao signs it on its own, waits for a button press, or refuses. It checks which token and function are called, who receives the money, the amount against a spending budget kept in the chip's one-way counters, the fee, and the config version. A bug here could sign a transaction the owner never allowed. With the Lean proofs, the decision code that runs on the device is shown to follow these rules for every possible input, and never to crash or overflow. In particular, for every possible request:
+The policy is the signer's money logic. For every transaction the laptop sends, it decides whether the Dabao signs it on its own, waits for a button press, or refuses. It checks which token and function are called, who receives the money, the amount against a spending budget kept in the chip's one-way counters, the fee, and the config version. A bug here could sign a transaction the owner never allowed. With the Lean proofs, the decision code that runs on the device is shown to follow these rules for every possible input, and not to crash or overflow in every case a theorem describes (a no-crash proof for *every* input exists for decoding only). In particular, for every possible request:
 
 - decoding never crashes, and accepts only exactly-formed payment and approval calls;
-- the amount charged against the budget is exact and can't be gamed by splitting payments;
+- the amount charged against the budget is exact, and splitting a payment never charges less.;
 - the device signs without a button press **if and only if** every rule holds;
-- nothing is ever signed above the button ceiling, and the button can only override the five "soft" rules;
+- nothing is signed above the button ceiling except a payment to the whitelisted address after a press, and the button can only override the five "soft" rules;
 - an outdated config locks the device, and some requests (other chains, fee overflow, non-payments) are always refused.
 
 The one tested property (the function table matches the keccak-256 hashes) needs keccak, which the Lean proofs don't include.
@@ -34,7 +34,7 @@ The policy is only as safe as the chip underneath it. The chip must keep the bud
 | A voltage glitch resets the chip | H6 | **Proven for all time**, once the glitch reset is turned on (paranoid mode, see F3) |
 | A stuck random-number source is caught and reported to software | H8, H9 | **Proven for all time** |
 | A hung CPU is reset by the watchdog | H10 | **Proven for all time** |
-| A cut tamper mesh raises the alarm | H11 | **Proven for all time** (on a smaller copy of the mesh) |
+| A cut tamper mesh raises the alarm | H11 | **Proven for all time** (on a 4 × 8 copy of the mesh, where the control registers are free inputs) |
 
 ## Findings
 
@@ -58,7 +58,7 @@ The policy is only as safe as the chip underneath it. The chip must keep the bud
 
 ## Gaps
 
-- **Policy:** the proofs trust the Rust-to-Lean translation (Charon, Aeneas), Lean's kernel and the compiler. The code around the policy (parsing the transaction, reading the counters, the button) is covered by end-to-end tests, not proofs.
-- **Chip:** H1–H4 are checked for 64 steps, not proven for all time. Closed parts of the chip (the memory cells, the analog sensors) are modelled as "anything can happen", and the memory is trusted to return what it stores. The full-size tamper mesh was too large for the tools.
+- **Policy:** the proofs trust the Rust-to-Lean translation (Charon, Aeneas), Lean's kernel and the compiler. The code around the policy (parsing the transaction, reading the counters, the button) is covered by end-to-end tests, not proofs. Each proof is about one request: that spending stays within the budget across requests also relies on the firmware charging the counters for each signature, which is not proven.
+- **Chip:** H1–H4 are checked for 64 steps, not proven for all time. Closed parts of the chip (the memory cells, the analog sensors) are modelled as "anything can happen", and the memory is trusted to return what it stores. The full-size tamper mesh was too large for the tools. Except for H6 and H9, the checks use synchronous resets, while the chip's are asynchronous. H3's read half and H4 for reads largely restate the chip's own logic. The seed's data slots (`0x603E`) have no property of their own.
 - **Between the two:** the CPU, Xous and the signer's firmware are not formally checked. Where a finding depended on them (F1, F3), the code was read by hand.
 - **Physical attacks** beyond what the chip's own sensors detect (side channels, laser fault injection) are out of scope.

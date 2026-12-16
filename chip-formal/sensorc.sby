@@ -1,4 +1,5 @@
-# H6 on the voltage-sensor controller (sensorc.sv). Tasks and results (baochip-1x 750f0e8):
+# H6 on the voltage-sensor controller (sensorc.sv). Tasks and results (baochip-1x 750f0e8),
+# with the chip's own asynchronous resets:
 #   bmc     - bounded check of H6                             PASS, 30 steps
 #   pdr     - unbounded proof of H6 by IC3/PDR                PASS (proven for all steps)
 #   cover   - reach the cover, so the check is not vacuous    reached (step 10)
@@ -38,7 +39,7 @@ setundef -undriven -anyseq
 prep -top sensorc
 
 [files]
-incdir/template.sv env/template.sv
+incdir/template.sv baochip-1x/rtl/ips/incdir/template.sv
 baochip-1x/rtl/modules/common/rtl/amba_interface_def.sv
 baochip-1x/rtl/modules/amba/rtl/apb_sfr.sv
 baochip-1x/rtl/modules/sec/rtl/sensorc.sv
