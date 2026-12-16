@@ -31,24 +31,13 @@ Run with `./run.sh <file>.sby <task>`, for example `./run.sh rrc_key.sby bmc`.
 
 All covers are reached: a counter load (step 25), a counter write (41), a normal write (44), the boot loader reading (16), a refused key read (7), a refused key write (10), an allowed key write (12), a read of a trusted key slot (27), a trust bit set in secure mode (3), an alarm resetting the chip (10), a refused crypto memory read (2), a stuck noise source caught (6), two errors counted for software (9), the core held in reset by the watchdog (7) and a broken mesh line raising the alarm (4).
 
-## Context
-
-The signer runs on the Baochip-1x, and some of its safety comes from the chip rather than from its own code. The policy code (proved in Lean) decides whether a transaction may be signed. But that decision is only worth something if the chip keeps the pieces it relies on safe:
-
-- **Memory guards:** the chip's built-in memory (RRAM) has a controller that keeps the one-way counters holding the signer's spending budget and config version (H1, H2), and the slots holding keys and the signer's seed (H3, H4). It decides who may read or write each slot.
-- **Crypto engine:** has a "secure mode" and remembers which keys have been proven trusted; some slots open only for trusted keys (H5, H7).
-- **Tamper sensors:** voltage sensors catch glitching attacks (H6), and a wire mesh over the chip catches physical probing (H11).
-- **Random numbers:** the hardware random generator checks itself for a stuck noise source and tells software (H8, H9). Keys are made from it.
-- **Watchdog:** resets the CPU if the software hangs (H10).
-
-All of this is open hardware code (SystemVerilog), so instead of trusting the datasheet we can check the code itself. The properties above say what each piece should do; the findings below are where the code does something else. We checked the hardware code only: what the CPU, Xous and the signer's firmware do with it is outside these checks, except where a finding says it was read by hand.
-
 ## Findings
 
 Each finding is a place where the chip's code does not do what a property asks. Each comes with a concrete failing trace from the solver, or a proof that the flaw is always there.
 
 ### F1. Key and data slots can be read as code (H4)
 
+- **Context:** The chip's memory has special slots for keys and secrets; the signer's seed is kept there. The memory controller checks every access against the slot's rules: which software owns it, and whether its key has been proven trusted.
 - **Property:** a protected key slot can only be used while its key is proven trusted.
 - **Finding:** the slot rules are applied only to data reads and writes. When a CPU fetches *instructions* from a slot, nothing is checked and the slot's contents are returned (`rrc.sv:717`). The same holds for the data slots at `0x603E_xxxx` (`rrc.sv:726`), where the keystore keeps the signer's seed.
 - **What it breaks:** H4 for instruction fetches. The slot protection has a side door.
@@ -61,6 +50,7 @@ Each finding is a place where the chip's code does not do what a property asks. 
 
 ### F2. Trust survives leaving secure mode (H5)
 
+- **Context:** The crypto engine has a secure mode for sensitive work. While in it, software can prove that a key is trusted, which unlocks the memory slots linked to that key.
 - **Property:** when the crypto engine leaves secure mode, every key it had proven trusted is forgotten.
 - **Finding:** the trust bits are only cleared by a full chip reset (`sce.sv:298`), not by the reset that runs when secure mode ends (`sce_sec.sv:83`). In the trace, a key is proven trusted in secure mode, the engine drops back to normal mode, and the key is still trusted.
 - **What it breaks:** H5, and through it the guarantee H4 gives: key slots linked to that key stay unlocked outside secure mode.
@@ -69,6 +59,7 @@ Each finding is a place where the chip's code does not do what a property asks. 
 
 ### F3. Masking one voltage sensor turns all of them off (H6)
 
+- **Context:** The chip has voltage sensors that catch glitching: an attacker briefly drops the supply voltage to make the chip skip an instruction. When a sensor fires, the chip resets. Software can mask sensors that misfire.
 - **Property:** each voltage sensor can reset the chip on an alarm, and masking one sensor leaves the others working.
 - **Finding:** the reset is built as "if any mask bit is set, no reset at all" (`sensorc.sv`). The 8 mask bits are tested as one switch, not one per sensor.
 - **What it breaks:** the second half of H6. The first half is fine: with no mask bit set, an alarm always resets the chip (proven for all time).
@@ -77,6 +68,7 @@ Each finding is a place where the chip's code does not do what a property asks. 
 
 ### F4. The crypto engine's access-error flag can never rise (H7)
 
+- **Context:** The crypto engine reads and writes memory on its own. A checker sits in between, blocks the accesses it is not allowed to make, and should raise a flag so software knows.
 - **Property:** every memory access the crypto engine's check refuses raises an error flag that software can see.
 - **Finding:** the flag is computed from the request *after* the refused part has already been removed (`scedma_ac.sv:60`), so it is always 0. This is proven for all time.
 - **What it breaks:** H7's reporting half. The protection itself works: a refused read is blocked and returns zeros (also proven for all time).
@@ -85,6 +77,7 @@ Each finding is a place where the chip's code does not do what a property asks. 
 
 ### F5. A counter update can write a stale value with other clock settings (H2a)
 
+- **Context:** The one-way counters live in the chip's memory. An update reads the value, adds one and writes it back. The memory runs on its own slower clock, so the controller has to catch the memory's "ready" signal to know the read has finished.
 - **Property:** a counter update writes the value it just read, plus one, to the same counter.
 - **Finding:** if the memory clock is made faster than the default, or the bus clock comes too rarely, the controller can miss the memory's "ready" signal and write a value from an earlier read (traces at steps 18 and 113).
 - **What it breaks:** H2a, and with it H1: a counter could repeat or go back to an older value.
@@ -93,6 +86,7 @@ Each finding is a place where the chip's code does not do what a property asks. 
 
 ### F6. The memory controller trusts the bus to send only valid addresses (H1)
 
+- **Context:** Every memory access comes with an address. The controller uses it both to pick the memory row and to decide whether that row is a counter, which only a counter update may change.
 - **Property:** only a counter update can change a counter.
 - **Finding:** the controller picks the memory row from some address bits and decides "is this a counter?" from others. An address outside the memory's window can therefore write a counter row while being treated as a normal write. The solver found this at step 10.
 - **What it breaks:** H1, but only for addresses the real bus never sends (the memory window is 4 MB, and the bus decoder routes only that window here). With the bus window assumed, H1 holds again.
