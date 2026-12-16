@@ -9,3 +9,4 @@ status.sqlite
 *_flagdead/
 *_maskone/
 *_fetch/
+env/rrc_fixed.sv

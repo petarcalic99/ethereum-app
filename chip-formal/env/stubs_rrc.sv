@@ -1,8 +1,10 @@
 // Spike stubs for closed/missing macros referenced by rrc.sv (outputs left undriven => free in formal)
 `define sram_sp_uhde_inst_acram .trm(16'h0)
 `define TRC_WRITE_STATUS
+`ifndef ACRAM_MODEL   // rrc_acl.sby and rrc_data.sby model it instead (env/acram_model.sv)
 module acram2kx64 (output logic [63:0] q, input logic clk, cen, gwen, input logic [10:0] a, input logic [63:0] d, input logic [15:0] trm);
 endmodule
+`endif
 module trbcx1r32_daric_wrapper (
   input bist_enable, bist_rst_n, jtag_trst_n, clk, bist_clk, tck, inv_tck, tms, tdi, output tdo, input scan_test,
   input rst_n, input [3:0] ip_user_cmd_i, input ip_user_info_i, ip_user_ifren1_i, ip_user_reden_i,

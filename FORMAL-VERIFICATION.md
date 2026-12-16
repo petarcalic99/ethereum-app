@@ -5,7 +5,7 @@ The Dabao signer is a Rust policy (`policy-core`) running on the Baochip-1x chip
 - **The policy** is proven in Lean, on code translated automatically from the real Rust. Details: [`policy-core/VERIFICATION.md`](policy-core/VERIFICATION.md).
 - **The chip** is checked with SymbiYosys, directly on its hardware code (SystemVerilog). Details: [`chip-formal/fv-report.md`](chip-formal/fv-report.md).
 
-The properties checked are the ones in the personal wiki (`policy-signer-properties/`): 12 for the policy, H1–H11 for the chip.
+The properties checked are the ones in the personal wiki (`policy-signer-properties/`): 12 for the policy, H1–H11 for the chip, plus H12–H13 added after a review.
 
 ## What is proven
 
@@ -29,6 +29,8 @@ The policy is only as safe as the chip underneath it. The chip must keep the bud
 |---|---|---|
 | The one-way counters holding the budget and config version only go up | H1, H2 | Holds for every input up to 64 steps (not yet for all time) |
 | A refused key-slot access does nothing, and protected slots need a proven key | H3, H4 | Holds for data reads and writes up to 64 steps; **not for instruction fetches (F1)** |
+| The live slot rules change only at boot or by an allowed rule write | H12 | **Fails (F6):** a refused rule write still changes them, until the next reboot |
+| The seed's data slots follow their rules | H13 | Refused reads return zeros; **a write checked for one slot can land on another (F7)** |
 | A voltage glitch resets the chip | H6 | **Proven for all time**, once the glitch reset is turned on (paranoid mode, see F3) |
 | A stuck random-number source is caught and reported to software | H8, H9 | **Proven for all time** |
 | A hung CPU is reset by the watchdog | H10 | **Proven for all time** |
@@ -45,6 +47,8 @@ The policy is only as safe as the chip underneath it. The chip must keep the bud
 | **F3** | Masking a single voltage sensor turns off the glitch reset for *all* sensors. | **Low:** nothing in Xous masks a single sensor. But the glitch reset is only on in "paranoid mode", which is off by default. | Turn on paranoid mode for the signer and check it at start. Never mask a single sensor. |
 | **F4** | The crypto engine's memory access-error flag can never rise (dead logic). | **Low:** refused accesses are still blocked; software just never hears about them. | Don't rely on the flag. Fix in a future chip. |
 | **F5** | The memory controller relies on the bus to send only valid addresses; an out-of-range address could write a counter. | **None:** the real bus never sends one. | Hardening for a future chip. |
+| **F6** | A rule write the memory controller refuses still changes the live slot rules, until the next reboot. | **Low.** Only the keystore can reach the seed's rule row, and it already reads the seed. Like F1, it becomes a main gap once Xous separates apps. | Xous: the keystore claims all of the controller's register pages and the key-slot rule rows. Future chip: apply only allowed rule writes (patch in the chip report). |
+| **F7** | When bus transfers come back to back, a write checked for one slot can be committed to another. | **None today:** it needs write access to a slot (only the keystore has it), and a closed bus bridge that sends transfers that close together. | Future chip: hold the bus until a write is decided (same patch). |
 
 **Found along the way (software, not chip):**
 
