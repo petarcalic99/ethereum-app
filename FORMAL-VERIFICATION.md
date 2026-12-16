@@ -14,7 +14,7 @@ The properties checked are the ones in the personal wiki (`policy-signer-propert
 The policy is the signer's money logic. For every transaction the laptop sends, it decides whether the Dabao signs it on its own, waits for a button press, or refuses. It checks which token and function are called, who receives the money, the amount against a spending budget kept in the chip's one-way counters, the fee, and the config version. A bug here could sign a transaction the owner never allowed. With the Lean proofs, the decision code that runs on the device is shown to follow these rules for every possible input, and not to crash or overflow in every case a theorem describes (a no-crash proof for *every* input exists for decoding only). In particular, for every possible request:
 
 - decoding never crashes, and accepts only exactly-formed payment and approval calls;
-- the amount charged against the budget is exact, and splitting a payment never charges less. Only the amount is charged: the fee (capped per transaction by `max_fee`) is not, so zero-amount transfers to a listed recipient sign without a press and spend fees outside the budget (a fix is in progress);
+- the amount charged against the budget is exact, and splitting a payment never charges less.;
 - the device signs without a button press **if and only if** every rule holds;
 - nothing is signed above the button ceiling except a payment to the whitelisted address after a press, and the button can only override the five "soft" rules;
 - an outdated config locks the device, and some requests (other chains, fee overflow, non-payments) are always refused.

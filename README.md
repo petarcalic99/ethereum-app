@@ -16,7 +16,7 @@ Built for the CrossBar Dabao hackathon. The starting point is [`dabao-app-eth-bu
 **Limits.**
 
 - Never run on hardware yet, only in the emulator.
-- The proofs trust Charon/Aeneas and Lean; each covers one request, and fees are not yet counted in the budget.
+- The proofs trust Charon/Aeneas and Lean; each covers one request.
 - Chip results are bounded (64 steps) or on reduced models.
 - Xous's keystore gives app slots to any app that asks, so another installed app could read the seed.
 - Physical attacks beyond the chip's own sensors are out of scope.
