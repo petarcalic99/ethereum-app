@@ -43,35 +43,41 @@ Each finding is a place where the chip's code does not do what a property asks. 
 - **Is it reachable? Yes, checked by reading the code:**
   - *Chip:* the VexRiscv marks every instruction fetch as "not a data access" (`VexRiscv_CramSoC.v:7508`), and its fetch port is wired to the memory controller through the bus matrix (`bmxcore.sv:293`).
   - *Xous:* the whole RRAM, slots included, is listed as memory any program may map (`bao1x_peri.svd`, region `RERAM`), and the kernel's map call passes the "executable" flag through without checking it (`kernel/src/arch/riscv/mem.rs:86`).
-- **In practice:** the chip's per-slot rules do not protect the signer's seed from another program running on the same device; only Xous could, and today it does not. The fix belongs in Xous: refuse executable mappings of the slot area (`0x603D_A000` and up).
+- **In practice:** the chip's per-slot rules do not protect the signer's seed from another program running on the same device; only Xous could, and today it does not.
+- **Severity:** high for the chip, because it bypasses the slot protection completely. Medium for the signer today: an attacker first needs their own program on the device, which the signer already treats as a risk (`hw.rs`). It still matters, because the chip layer is what "verified from chip to policy" adds on top of Xous.
+- **Fix:** in Xous, refuse executable mappings of the slot area (`0x603D_A000` and up); this works on chips already made. In a future chip, apply the slot rules to instruction fetches too (drop the `data_op` condition), or refuse every instruction fetch from the slot area.
 
 ### F2. Trust survives leaving secure mode (H5)
 
 - **Property:** when the crypto engine leaves secure mode, every key it had proven trusted is forgotten.
 - **Finding:** the trust bits are only cleared by a full chip reset (`sce.sv:298`), not by the reset that runs when secure mode ends (`sce_sec.sv:83`). In the trace, a key is proven trusted in secure mode, the engine drops back to normal mode, and the key is still trusted.
 - **What it breaks:** H5, and through it the guarantee H4 gives: key slots linked to that key stay unlocked outside secure mode.
-- **In practice:** code running in normal mode can keep using keys that were only meant to be used inside secure mode, until the next chip reset. If normal-mode software is compromised, it can use the signing key. Firmware should reset the chip (or clear trust another way) when leaving secure mode.
+- **In practice:** code running in normal mode can keep using keys that were only meant to be used inside secure mode, until the next chip reset. If normal-mode software is compromised, it can use the signing key.
+- **Fix:** firmware resets the chip, or clears the trust bits another way, whenever the crypto engine leaves secure mode. In a future chip, wire the secure-mode-exit reset from `sce_sec` into `sce_ts`, so trust is cleared automatically.
 
 ### F3. Masking one voltage sensor turns all of them off (H6)
 
 - **Property:** each voltage sensor can reset the chip on an alarm, and masking one sensor leaves the others working.
 - **Finding:** the reset is built as "if any mask bit is set, no reset at all" (`sensorc.sv`). The 8 mask bits are tested as one switch, not one per sensor.
 - **What it breaks:** the second half of H6. The first half is fine: with no mask bit set, an alarm always resets the chip (proven for all time).
-- **In practice:** voltage sensors catch glitching attacks, where an attacker briefly drops the supply to make the chip skip a check, such as the signer's policy check. If software masks one noisy sensor, the chip silently stops resetting on *any* voltage alarm. Firmware must never set a mask bit.
+- **In practice:** voltage sensors catch glitching attacks, where an attacker briefly drops the supply to make the chip skip a check, such as the signer's policy check. If software masks one noisy sensor, the chip silently stops resetting on *any* voltage alarm.
+- **Fix:** firmware never sets any mask bit. In a future chip, apply the mask per sensor (an alarm resets unless *its own* mask bit is set) instead of using the whole mask as one switch.
 
 ### F4. The crypto engine's access-error flag can never rise (H7)
 
 - **Property:** every memory access the crypto engine's check refuses raises an error flag that software can see.
 - **Finding:** the flag is computed from the request *after* the refused part has already been removed (`scedma_ac.sv:60`), so it is always 0. This is proven for all time.
 - **What it breaks:** H7's reporting half. The protection itself works: a refused read is blocked and returns zeros (also proven for all time).
-- **In practice:** no data leaks, but software is never told that the crypto engine tried to touch memory it should not. A misconfigured or attacked crypto program goes unnoticed. Firmware cannot rely on this flag for detection.
+- **In practice:** no data leaks, but software is never told that the crypto engine tried to touch memory it should not. A misconfigured or attacked crypto program goes unnoticed.
+- **Fix:** firmware doesn't rely on this flag and checks the crypto engine's memory rules itself before starting a job. In a future chip, compute the flag from the request *before* the refused part is removed (`segrd & ~chnlac`).
 
 ### F5. A counter update can write a stale value with other clock settings (H2a)
 
 - **Property:** a counter update writes the value it just read, plus one, to the same counter.
 - **Finding:** if the memory clock is made faster than the default, or the bus clock comes too rarely, the controller can miss the memory's "ready" signal and write a value from an earlier read (traces at steps 18 and 113).
 - **What it breaks:** H2a, and with it H1: a counter could repeat or go back to an older value.
-- **In practice:** the signer's spending budget and config version live in these counters, so a counter going back would allow replaying an old budget. Xous never changes these clock settings, so the signer is safe today; firmware must keep the defaults.
+- **In practice:** the signer's spending budget and config version live in these counters, so a counter going back would allow replaying an old budget. Xous never changes these clock settings, so the signer is safe today.
+- **Fix:** firmware never changes the memory clock divider or the bus clock settings, ideally with a check at boot that they are still the defaults. In a future chip, make the controller hold the memory's "ready" until it has been seen, so no clock setting can make it miss it.
 
 ### F6. The memory controller trusts the bus to send only valid addresses (H1)
 
@@ -79,6 +85,7 @@ Each finding is a place where the chip's code does not do what a property asks. 
 - **Finding:** the controller picks the memory row from some address bits and decides "is this a counter?" from others. An address outside the memory's window can therefore write a counter row while being treated as a normal write. The solver found this at step 10.
 - **What it breaks:** H1, but only for addresses the real bus never sends (the memory window is 4 MB, and the bus decoder routes only that window here). With the bus window assumed, H1 holds again.
 - **In practice:** not reachable on the chip as built. It is a missing safety net: if the bus decoder were ever changed or faulted, counters would lose their protection.
+- **Fix:** nothing needed for the signer. In a future chip, decide "is this a counter?" from the same address bits that pick the row, or refuse any address outside the memory's window.
 
 ### Smaller notes
 
