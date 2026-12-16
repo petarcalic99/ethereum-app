@@ -59,6 +59,7 @@ struct Device {
     cfg: Config,
     whitelisted: Option<Addr>,
     spent: Spent,
+    /// Value and fees signed without a press, per asset.
     signed_auto: [u128; MAX_ASSETS],
 }
 
@@ -70,12 +71,30 @@ impl Device {
     /// Returns the decision; charges the ledger before "signing", as the firmware must.
     fn send(&mut self, req: &Request, data: &[u8], amount: u128) -> Decision {
         let d = decide(&self.cfg, &self.whitelisted, &self.spent, true, req, data);
-        if let Decision::Sign { asset, units } = d {
+        if let Decision::Sign { asset, units, fee_asset, fee_units } = d {
+            assert!(units >= 1);
             self.spent.units[asset] += units;
+            self.spent.units[fee_asset] += fee_units;
             self.signed_auto[asset] += amount;
+            if let Request::Tx { gas_limit, max_fee_per_gas, .. } = req {
+                self.signed_auto[fee_asset] += *gas_limit as u128 * max_fee_per_gas;
+            }
         }
         d
     }
+
+    /// Everything signed without a press is covered by the units charged.
+    fn within_budget(&self) -> bool {
+        (0..self.cfg.n_assets).all(|i| {
+            let r = &self.cfg.assets[i];
+            self.spent.units[i] <= r.budget_units && self.signed_auto[i] <= self.spent.units[i] as u128 * r.unit
+        })
+    }
+}
+
+/// Signed without a press: `units` of the asset, and one 0.001 ETH unit for the fee.
+fn sign(asset: usize, units: u32) -> Decision {
+    Decision::Sign { asset, units, fee_asset: 0, fee_units: 1 }
 }
 
 #[test]
@@ -84,34 +103,37 @@ fn demo_session() {
     use Reason::*;
     let mut dev = Device::new(config(true));
 
-    // Small payment to a listed recipient: signed at once, 5 units charged.
-    assert_eq!(dev.send(&tx(ALICE, 5 * MILLI_ETH), &[], 5 * MILLI_ETH), Sign { asset: 0, units: 5 });
+    // Small payment to a listed recipient: signed at once, 5 units plus 1 for the fee.
+    assert_eq!(dev.send(&tx(ALICE, 5 * MILLI_ETH), &[], 5 * MILLI_ETH), sign(0, 5));
 
     // Above the per-transaction cap: needs a press, and a press does not charge the budget.
     assert_eq!(dev.send(&tx(ALICE, 20 * MILLI_ETH), &[], 0), NeedsButton(AboveTxCap));
     // Above the ceiling: refused even with a press.
     assert_eq!(dev.send(&tx(ALICE, 200 * MILLI_ETH), &[], 0), Refuse(AboveButtonCap));
 
-    // Budget: 5 used, four payments of 10 units fit, the fifth goes to the button.
-    for _ in 0..4 {
-        assert_eq!(dev.send(&tx(BOB, 10 * MILLI_ETH), &[], 10 * MILLI_ETH), Sign { asset: 0, units: 10 });
+    for _ in 0..3 {
+        assert_eq!(dev.send(&tx(BOB, 10 * MILLI_ETH), &[], 10 * MILLI_ETH), sign(0, 10));
     }
-    assert_eq!(dev.send(&tx(BOB, 10 * MILLI_ETH), &[], 0), NeedsButton(BudgetExhausted));
-    assert_eq!(dev.spent.units[0], 45);
+    assert_eq!(dev.spent.units[0], 39);
 
-    // Tokens have their own budget.
+    // Tokens have their own budget; their fees come out of the ETH budget.
     let pay_usdc = erc20(TRANSFER, BOB, 7_000_000);
-    assert_eq!(dev.send(&tx(USDC, 0), &pay_usdc, 7_000_000), Sign { asset: 1, units: 7 });
+    assert_eq!(dev.send(&tx(USDC, 0), &pay_usdc, 7_000_000), sign(1, 7));
 
     // Unknown recipient: button. Unknown token: refused, it has no ceiling.
     assert_eq!(dev.send(&tx(STRANGER, MILLI_ETH), &[], 0), NeedsButton(RecipientNotAllowed));
     assert_eq!(dev.send(&tx(STRANGER, 0), &erc20(TRANSFER, BOB, 1), 0), Refuse(AssetNotAllowed));
 
-    // Approvals: to a listed spender, charged; unlimited, refused; revocation, free for any spender.
-    assert_eq!(dev.send(&tx(USDC, 0), &erc20(APPROVE, DEX, 3_000_000), 3_000_000), Sign { asset: 1, units: 3 });
+    // Approvals: to a listed spender, charged; unlimited, refused; revocation, any spender,
+    // one unit and the fee.
+    assert_eq!(dev.send(&tx(USDC, 0), &erc20(APPROVE, DEX, 3_000_000), 3_000_000), sign(1, 3));
     let unlimited = [&APPROVE[..], &[0u8; 12], &DEX[..], &[0xff; 32]].concat();
     assert_eq!(dev.send(&tx(USDC, 0), &unlimited, 0), Refuse(Oversized));
-    assert_eq!(dev.send(&tx(USDC, 0), &erc20(APPROVE, STRANGER, 0), 0), Sign { asset: 1, units: 0 });
+    assert_eq!(dev.send(&tx(USDC, 0), &erc20(APPROVE, STRANGER, 0), 0), sign(1, 1));
+    assert_eq!(dev.spent.units, [42, 11, 0, 0]);
+
+    // 10 units and the fee no longer fit in the 8 ETH units left.
+    assert_eq!(dev.send(&tx(BOB, 10 * MILLI_ETH), &[], 0), NeedsButton(BudgetExhausted));
 
     // Whitelisted cold wallet: above the ceiling with a press, never automatic,
     // never with an over-cap fee, and approvals get no exemption.
@@ -136,23 +158,40 @@ fn demo_session() {
     let locked = decide(&dev.cfg, &dev.whitelisted, &dev.spent, false, &tx(ALICE, MILLI_ETH), &[]);
     assert_eq!(locked, Refuse(ConfigLocked));
 
-    // Nothing above went over the budget without a press.
-    assert_eq!(dev.signed_auto[0], 45 * MILLI_ETH);
-    assert_eq!(dev.spent.units[1], 10);
+    // Nothing above, value or fees, went over the budget without a press.
+    assert!(dev.within_budget());
 }
 
 #[test]
-fn split_payments_cannot_beat_the_budget() {
+fn spam_cannot_beat_the_budget() {
     let mut dev = Device::new(config(true));
-    // An attacker sends a thousand 1-wei payments: each costs a whole unit.
+    // A host sends a thousand each of 1-wei payments, zero-value payments, zero-token
+    // transfers and revokes: each costs at least a unit, and its fee is charged to ETH.
+    let zero_usdc = erc20(TRANSFER, ALICE, 0);
+    let revoke = erc20(APPROVE, STRANGER, 0);
+    let spam: [(Request, &[u8], u128); 4] =
+        [(tx(ALICE, 1), &[], 1), (tx(BOB, 0), &[], 0), (tx(USDC, 0), &zero_usdc, 0), (tx(USDC, 0), &revoke, 0)];
     let mut signed = 0;
-    for _ in 0..1_000 {
-        if let Decision::Sign { .. } = dev.send(&tx(ALICE, 1), &[], 1) {
-            signed += 1;
+    for (req, data, amount) in &spam {
+        for _ in 0..1_000 {
+            if let Decision::Sign { .. } = dev.send(req, data, *amount) {
+                signed += 1;
+            }
         }
     }
-    assert_eq!(signed, 50);
-    assert!(dev.signed_auto[0] <= 50 * MILLI_ETH);
+    // 50 ETH units at two units (value and fee) per payment, then nothing is left for fees.
+    assert_eq!(signed, 25);
+    assert!(dev.within_budget());
+}
+
+#[test]
+fn fees_need_an_eth_budget() {
+    let mut cfg = config(true);
+    cfg.assets.swap(0, 1);
+    cfg.n_assets = 1; // USDC only
+    let mut dev = Device::new(cfg);
+    let pay_usdc = erc20(TRANSFER, BOB, 1_000_000);
+    assert_eq!(dev.send(&tx(USDC, 0), &pay_usdc, 0), Decision::NeedsButton(Reason::FeeTooHigh));
 }
 
 #[test]
@@ -160,5 +199,5 @@ fn button_disabled_refuses_instead_of_waiting() {
     let mut dev = Device::new(config(false));
     assert_eq!(dev.send(&tx(ALICE, 20 * MILLI_ETH), &[], 0), Decision::Refuse(Reason::AboveTxCap));
     assert_eq!(dev.send(&tx(COLD, 1_000 * MILLI_ETH), &[], 0), Decision::Refuse(Reason::ToWhitelisted));
-    assert_eq!(dev.send(&tx(ALICE, MILLI_ETH), &[], MILLI_ETH), Decision::Sign { asset: 0, units: 1 });
+    assert_eq!(dev.send(&tx(ALICE, MILLI_ETH), &[], MILLI_ETH), sign(0, 1));
 }

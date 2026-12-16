@@ -66,7 +66,8 @@ pub struct Config {
     pub n_recipients: usize,
     pub spenders: [Addr; MAX_ADDRS],
     pub n_spenders: usize,
-    /// Wei; bound on `gas_limit * max_fee_per_gas`.
+    /// Wei; bound on `gas_limit * max_fee_per_gas`. Fees signed without a press are
+    /// also charged to the ETH asset's budget.
     pub max_fee: u128,
     pub button_enabled: bool,
 }
@@ -117,14 +118,16 @@ pub enum Reason {
     RecipientNotAllowed,
     AboveTxCap,
     BudgetExhausted,
+    /// The fee is above `max_fee`, or there is no ETH rule whose budget could pay it.
     FeeTooHigh,
     ToWhitelisted,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Decision {
-    /// Charge `units` to `asset`, then sign.
-    Sign { asset: usize, units: u32 },
+    /// Charge `units` (at least one) to `asset` and `fee_units` to `fee_asset`,
+    /// the ETH asset, then sign.
+    Sign { asset: usize, units: u32, fee_asset: usize, fee_units: u32 },
     NeedsButton(Reason),
     Refuse(Reason),
 }
@@ -275,6 +278,17 @@ fn find_asset(cfg: &Config, token: &Option<Addr>) -> Option<usize> {
     None
 }
 
+/// `spent + a + b <= budget`, without overflow.
+fn fits(spent: u32, a: u32, b: u32, budget: u32) -> bool {
+    match spent.checked_add(a) {
+        None => false,
+        Some(t) => match t.checked_add(b) {
+            None => false,
+            Some(t) => t <= budget,
+        },
+    }
+}
+
 fn contains(list: &[Addr; MAX_ADDRS], n: usize, a: &Addr) -> bool {
     let mut i = 0;
     while i < n && i < MAX_ADDRS {
@@ -342,16 +356,15 @@ fn decide_tx(
         Some(f) => f,
         None => return Decision::Refuse(Reason::Oversized),
     };
-    let fee_ok = fee <= cfg.max_fee;
     match classify(*to, value, data) {
         Class::Creation => Decision::Refuse(Reason::Creation),
         Class::Malformed => Decision::Refuse(Reason::Malformed),
         Class::EthWithCall => Decision::Refuse(Reason::EthWithCall),
         Class::Oversized => Decision::Refuse(Reason::Oversized),
         Class::Unknown => Decision::Refuse(Reason::UnknownCall),
-        Class::Eth { to, amount } => payment(cfg, whitelisted, spent, &None, &to, amount, FnKind::Pay, fee_ok),
+        Class::Eth { to, amount } => payment(cfg, whitelisted, spent, &None, &to, amount, FnKind::Pay, fee),
         Class::Call { func, token, dest, amount } => {
-            payment(cfg, whitelisted, spent, &Some(token), &dest, amount, FUNCTIONS[func].kind, fee_ok)
+            payment(cfg, whitelisted, spent, &Some(token), &dest, amount, FUNCTIONS[func].kind, fee)
         }
     }
 }
@@ -364,7 +377,7 @@ fn payment(
     dest: &Addr,
     amount: u128,
     kind: FnKind,
-    fee_ok: bool,
+    fee: u128,
 ) -> Decision {
     // Without a rule there is no ceiling, so an unknown asset is refused outright.
     let asset = match find_asset(cfg, token) {
@@ -382,45 +395,58 @@ fn payment(
         if !to_whitelisted {
             return Decision::Refuse(Reason::AboveButtonCap);
         }
-        if !fee_ok {
+        if fee > cfg.max_fee {
             return Decision::Refuse(Reason::FeeTooHigh);
         }
         return soft(cfg, Reason::ToWhitelisted);
     }
 
-    // Revoking an approval only reduces risk: any spender, no budget.
-    if kind == FnKind::Grant && amount == 0 {
-        if !fee_ok {
-            return soft(cfg, Reason::FeeTooHigh);
+    // Revoking an approval only reduces risk: any spender. It is still charged below.
+    let revoke = kind == FnKind::Grant && amount == 0;
+    if !revoke {
+        let listed = match kind {
+            FnKind::Pay => contains(&cfg.recipients, cfg.n_recipients, dest),
+            FnKind::Grant => contains(&cfg.spenders, cfg.n_spenders, dest),
+        };
+        if !listed {
+            return soft(cfg, Reason::RecipientNotAllowed);
         }
-        return Decision::Sign { asset, units: 0 };
+        if amount > rule.per_tx_cap {
+            return soft(cfg, Reason::AboveTxCap);
+        }
     }
+    charge_payment(cfg, spent, asset, amount, fee)
+}
 
-    let listed = match kind {
-        FnKind::Pay => contains(&cfg.recipients, cfg.n_recipients, dest),
-        FnKind::Grant => contains(&cfg.spenders, cfg.n_spenders, dest),
-    };
-    if !listed {
-        return soft(cfg, Reason::RecipientNotAllowed);
+/// Sign if the fee is within its cap and both charges fit their budgets: `amount` on
+/// `asset` (at least one unit, so zero-value signatures are bounded too) and the fee on
+/// the ETH asset, which pays it. `asset` is an index `find_asset` returned.
+fn charge_payment(cfg: &Config, spent: &Spent, asset: usize, amount: u128, fee: u128) -> Decision {
+    if fee > cfg.max_fee {
+        return soft(cfg, Reason::FeeTooHigh);
     }
-    if amount > rule.per_tx_cap {
-        return soft(cfg, Reason::AboveTxCap);
-    }
-    let units = match charge(amount, rule.unit) {
+    let units = match charge(amount, cfg.assets[asset].unit) {
         Some(u) => u,
         None => return Decision::Refuse(Reason::Oversized),
     };
-    let total = match spent.units[asset].checked_add(units) {
-        Some(t) => t,
+    let units = if units == 0 { 1 } else { units };
+    // Without an ETH rule no budget bounds the fee.
+    let eth = match find_asset(cfg, &None) {
+        Some(e) => e,
+        None => return soft(cfg, Reason::FeeTooHigh),
+    };
+    let fee_units = match charge(fee, cfg.assets[eth].unit) {
+        Some(u) => u,
         None => return soft(cfg, Reason::BudgetExhausted),
     };
-    if total > rule.budget_units {
+    // For an ETH payment both charges go to the same budget.
+    let same = asset == eth;
+    let asset_ok = fits(spent.units[asset], units, if same { fee_units } else { 0 }, cfg.assets[asset].budget_units);
+    let eth_ok = fits(spent.units[eth], fee_units, if same { units } else { 0 }, cfg.assets[eth].budget_units);
+    if !asset_ok || !eth_ok {
         return soft(cfg, Reason::BudgetExhausted);
     }
-    if !fee_ok {
-        return soft(cfg, Reason::FeeTooHigh);
-    }
-    Decision::Sign { asset, units }
+    Decision::Sign { asset, units, fee_asset: eth, fee_units }
 }
 
 // ---------------------------------------------------------------------------

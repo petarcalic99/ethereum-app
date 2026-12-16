@@ -6,8 +6,9 @@
 //! slots; it is never shown.
 //!
 //! Every sign request goes through the spending policy (`policy-core`): small
-//! payments within the budget are signed at once and charged to one-way
-//! counters first, others wait for a button press, and the rest are refused.
+//! payments within the budget are signed at once, their value and fee charged
+//! to one-way counters first, others wait for a button press, and the rest are
+//! refused.
 //! Changing the policy, refilling the budget and setting the whitelisted
 //! address need a long press.
 mod hw;
@@ -257,8 +258,11 @@ impl Burner {
         let d = policy_core::decide(&st.cfg, &st.whitelisted, &st.spent, st.epoch_ok, &req, data);
         log::info!("policy: {d:?}");
         match d {
-            Decision::Sign { asset, units } => policy::charge(&mut *self.slots, &mut *self.counters, asset, units)
-                .map_err(|e| error(ErrorCode::Internal, e)),
+            Decision::Sign { asset, units, fee_asset, fee_units } => {
+                policy::charge(&mut *self.slots, &mut *self.counters, fee_asset, fee_units)
+                    .and_then(|()| policy::charge(&mut *self.slots, &mut *self.counters, asset, units))
+                    .map_err(|e| error(ErrorCode::Internal, e))
+            }
             Decision::NeedsButton(r) => {
                 if !self.button.wait_press(arrived, PRESS, button_timeout()) {
                     return Err(error(ErrorCode::UserRejected, &format!("no press: {r:?}")));
@@ -315,7 +319,7 @@ impl Burner {
                     return Err(error(ErrorCode::InvalidRequest, "policy too large"));
                 }
                 self.admin(arrived, "set-policy", |b| {
-                    policy::write_policy(&mut *b.slots, &mut *b.counters, &blob).map(|e| log::info!("policy epoch {e}"))
+                    policy::write_policy(&mut *b.slots, &mut *b.counters, &cfg, &blob).map(|e| log::info!("policy epoch {e}"))
                 })
             }
             Request::RefillBudget => self.admin(arrived, "refill-budget", |b| policy::refill(&mut *b.slots, &mut *b.counters)),
