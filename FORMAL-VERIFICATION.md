@@ -9,7 +9,9 @@ The properties checked are the ones in the personal wiki (`policy-signer-propert
 
 ## What is proven
 
-**Policy: 11 of 12 properties proven, the last one tested.** For every possible request:
+**Policy: 11 of 12 properties proven, the last one tested.**
+
+The policy is the signer's money logic. For every transaction the laptop sends, it decides whether the Dabao signs it on its own, waits for a button press, or refuses. It checks which token and function are called, who receives the money, the amount against a spending budget kept in the chip's one-way counters, the fee, and the config version. A bug here could sign a transaction the owner never allowed. With the Lean proofs, the decision code that runs on the device is shown to follow these rules for every possible input, and never to crash or overflow. In particular, for every possible request:
 
 - decoding never crashes, and accepts only exactly-formed payment and approval calls;
 - the amount charged against the budget is exact and can't be gamed by splitting payments;
@@ -20,6 +22,8 @@ The properties checked are the ones in the personal wiki (`policy-signer-propert
 The one tested property (the function table matches the keccak-256 hashes) needs keccak, which the Lean proofs don't include.
 
 **Chip: what the signer relies on holds, within the limits below.**
+
+The policy is only as safe as the chip underneath it. The chip must keep the budget counters honest, keep the seed in protected memory slots, resist glitching and probing, provide good random numbers for key generation, and recover if the software hangs. Rather than trust the datasheet, we checked these mechanisms in the chip's own hardware code. Most of them hold, several proven for all time. Where they don't, the checks show exactly where and why (the findings below).
 
 | What the signer needs | Chip property | Result |
 |---|---|---|
