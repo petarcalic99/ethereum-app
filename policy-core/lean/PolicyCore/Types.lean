@@ -49,7 +49,7 @@ structure AssetRule where
   button_cap : Std.U128
 
 /-- [policy_core::Config]
-    Source: 'src/lib.rs', lines 61:0-72:1
+    Source: 'src/lib.rs', lines 61:0-73:1
     Visibility: public -/
 structure Config where
   chain_id : Std.U64
@@ -63,13 +63,13 @@ structure Config where
   button_enabled : Bool
 
 /-- [policy_core::Spent]
-    Source: 'src/lib.rs', lines 75:0-77:1
+    Source: 'src/lib.rs', lines 76:0-78:1
     Visibility: public -/
 structure Spent where
   units : Array Std.U32 4#usize
 
 /-- [policy_core::Request]
-    Source: 'src/lib.rs', lines 79:0-87:1
+    Source: 'src/lib.rs', lines 80:0-88:1
     Visibility: public -/
 @[discriminant isize]
 inductive Request where
@@ -86,7 +86,7 @@ inductive Request where
 | Oversized : Request
 
 /-- [policy_core::Class]
-    Source: 'src/lib.rs', lines 90:0-99:1
+    Source: 'src/lib.rs', lines 91:0-100:1
     Visibility: public -/
 @[discriminant isize]
 inductive Class where
@@ -104,7 +104,7 @@ inductive Class where
 | Oversized : Class
 
 /-- [policy_core::Reason]
-    Source: 'src/lib.rs', lines 102:0-122:1
+    Source: 'src/lib.rs', lines 103:0-124:1
     Visibility: public -/
 @[discriminant isize]
 inductive Reason where
@@ -127,11 +127,11 @@ inductive Reason where
 | ToWhitelisted : Reason
 
 /-- [policy_core::Decision]
-    Source: 'src/lib.rs', lines 125:0-130:1
+    Source: 'src/lib.rs', lines 127:0-133:1
     Visibility: public -/
 @[discriminant isize]
 inductive Decision where
-| Sign : Std.Usize → Std.U32 → Decision
+| Sign : Std.Usize → Std.U32 → Std.Usize → Std.U32 → Decision
 | NeedsButton : Reason → Decision
 | Refuse : Reason → Decision
 

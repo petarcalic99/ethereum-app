@@ -171,16 +171,132 @@ theorem rejected_calls_refused (cfg : Config) (w : Option (Array Std.U8 20#usize
     | none => simp [lift, hmul]
     | some z => cases c <;> simp_all [lift, rejected]
 
-/-! ## Properties 7–12 on `payment`
+/-! ## Fees and the budget
 
-`payment` is where every signature and every button request comes from (`decide_only_pays`
-below). These theorems describe it directly; the `decide` versions follow. -/
+Every automatic signature charges two things: its amount, rounded up to whole units of its
+asset and at least one unit, and its fee `gas_limit · max_fee_per_gas`, rounded up to whole
+units of the ETH rule, to the ETH budget. Both must still fit their budgets. -/
+
+/-- `fits` never panics and answers `spent + a + b ≤ budget`, computed without overflow. -/
+theorem fits_eq (s a b t : Std.U32) :
+    fits s a b t = ok (Decidable.decide (s.val + a.val + b.val ≤ t.val)) := by
+  unfold fits
+  have h1 := U32.checked_add_bv_spec s a
+  have ht := t.hBounds
+  rcases hc1 : U32.checked_add s a with _ | x <;> simp only [hc1] at h1 <;>
+    simp only [lift, bind_ok]
+  · simp; scalar_tac
+  · have h2 := U32.checked_add_bv_spec x b
+    rcases hc2 : U32.checked_add x b with _ | y <;> simp only [hc2] at h2
+    · simp; scalar_tac
+    · simp; scalar_tac
+
+
 
 /-- The reasons a press may override. -/
 def softReason : Reason → Bool
   | Reason.RecipientNotAllowed | Reason.AboveTxCap | Reason.BudgetExhausted
   | Reason.FeeTooHigh | Reason.ToWhitelisted => true
   | _ => false
+
+/-- What an automatic signature charges, and why it may: the fee is within its cap; `u` is
+`⌈amount / unit⌉` but at least one; `fa` is the ETH rule and `fu` is `⌈fee / unit⌉` in its
+units; and both budgets cover the new spending (an ETH payment puts both charges on the
+same budget). -/
+def chargeOk (cfg : Config) (spent : Spent) (a : Std.Usize) (amount fee : Std.U128)
+    (u : Std.U32) (fa : Std.Usize) (fu : Std.U32) : Prop :=
+  fee.val ≤ cfg.max_fee.val ∧
+  (∃ c : Std.U32, charge amount (cfg.assets.val[a.val]!).unit = ok (some c) ∧
+    u.val = max c.val 1) ∧
+  find_asset cfg none = ok (some fa) ∧
+  charge fee (cfg.assets.val[fa.val]!).unit = ok (some fu) ∧
+  (spent.units.val[a.val]!).val + u.val + (if a = fa then fu.val else 0)
+    ≤ (cfg.assets.val[a.val]!).budget_units.val ∧
+  (spent.units.val[fa.val]!).val + fu.val + (if a = fa then u.val else 0)
+    ≤ (cfg.assets.val[fa.val]!).budget_units.val
+
+/-- `charge_payment` never panics; it signs only when `chargeOk` holds, and asks for a
+press only when the button is enabled, for a soft rule. -/
+theorem charge_payment_spec (cfg : Config) (spent : Spent) (a : Std.Usize)
+    (amount fee : Std.U128) (ha : a.val < 4) :
+    charge_payment cfg spent a amount fee ⦃ d =>
+      (∀ a' u fa fu, d = Decision.Sign a' u fa fu →
+        a' = a ∧ chargeOk cfg spent a amount fee u fa fu) ∧
+      (∀ r, d = Decision.NeedsButton r → cfg.button_enabled = true ∧ softReason r = true) ⦄ := by
+  have hidx : a.val < (4#usize).val := by simpa using ha
+  obtain ⟨co, hco, -⟩ := spec_iff_ok.mp (charge_spec amount (cfg.assets.val[a.val]!).unit)
+  obtain ⟨o, ho, hsome, -⟩ := spec_iff_ok.mp (find_asset_spec cfg none)
+  unfold charge_payment
+  simp only [index_eq cfg.assets a hidx, index_eq spent.units a hidx, hco, ho, soft_eq, bind_ok]
+  split
+  · split <;> simp_all [softReason]
+  rename_i hfee
+  rcases co with _ | c
+  · simp
+  have hu : ∃ u : Std.U32, (if c = 0#u32 then (ok 1#u32 : Result Std.U32) else ok c) = ok u ∧
+      u.val = max c.val 1 := by
+    split
+    · rename_i h0; exact ⟨1#u32, rfl, by simp [h0]⟩
+    · rename_i h0
+      refine ⟨c, rfl, ?_⟩
+      have : c.val ≠ 0 := fun h => h0 (UScalar.eq_of_val_eq (by simpa using h))
+      omega
+  obtain ⟨u, hu1, hu2⟩ := hu
+  simp only [hu1, bind_ok]
+  rcases o with _ | e
+  · cases hb : cfg.button_enabled <;> simp_all [softReason]
+  obtain ⟨-, he4, -⟩ := hsome e rfl
+  have heidx : e.val < (4#usize).val := by simpa using he4
+  obtain ⟨fo, hfo, -⟩ := spec_iff_ok.mp (charge_spec fee (cfg.assets.val[e.val]!).unit)
+  simp only [index_eq cfg.assets e heidx, index_eq spent.units e heidx, hfo, bind_ok]
+  rcases fo with _ | fu
+  · cases hb : cfg.button_enabled <;> simp_all [softReason]
+  have hx : ∀ (x y : Std.U32), (if a = e then (ok x : Result Std.U32) else ok y)
+      = ok (if a = e then x else y) := by intro x y; split <;> rfl
+  simp only [hx, fits_eq, bind_ok]
+  split_ifs <;> simp only [WP.spec_ok]
+  all_goals first
+    | (refine ⟨?_, by simp⟩
+       rintro a' u' fa fu' ⟨⟩
+       refine ⟨rfl, by scalar_tac, ⟨c, hco, hu2⟩, ho, hfo, ?_, ?_⟩ <;> split <;> simp_all)
+    | simp_all [softReason]
+
+/-- When `chargeOk` holds, `charge_payment` signs. -/
+theorem charge_payment_complete (cfg : Config) (spent : Spent) (a : Std.Usize)
+    (amount fee : Std.U128) (u : Std.U32) (fa : Std.Usize) (fu : Std.U32) (ha : a.val < 4)
+    (h : chargeOk cfg spent a amount fee u fa fu) :
+    charge_payment cfg spent a amount fee = ok (Decision.Sign a u fa fu) := by
+  obtain ⟨hfee, ⟨c, hc, hu⟩, hfa, hfc, hA, hB⟩ := h
+  have hidx : a.val < (4#usize).val := by simpa using ha
+  obtain ⟨-, hf4, -⟩ := (spec_iff_ok.mp (find_asset_spec cfg none)).elim
+    (fun o ⟨ho, hs, _⟩ => by rw [hfa, ok_eq_ok] at ho; subst ho; exact hs fa rfl)
+  have hfidx : fa.val < (4#usize).val := by simpa using hf4
+  have hnf : ¬ fee > cfg.max_fee := by scalar_tac
+  have hu' : (if c = 0#u32 then (ok 1#u32 : Result Std.U32) else ok c) = ok u := by
+    split
+    · rename_i h0
+      subst h0
+      simp only [ok_eq_ok]
+      apply UScalar.eq_of_val_eq
+      simp_all
+    · rename_i h0
+      simp only [ok_eq_ok]
+      apply UScalar.eq_of_val_eq
+      have : c.val ≠ 0 := fun h => h0 (UScalar.eq_of_val_eq (by simpa using h))
+      omega
+  have hx : ∀ (x y : Std.U32), (if a = fa then (ok x : Result Std.U32) else ok y)
+      = ok (if a = fa then x else y) := by intro x y; split <;> rfl
+  unfold charge_payment
+  simp only [hnf, ite_false, index_eq cfg.assets a hidx, index_eq spent.units a hidx, hc, bind_ok,
+    hu', hfa, index_eq cfg.assets fa hfidx, index_eq spent.units fa hfidx, hfc, hx, fits_eq]
+  by_cases hae : a = fa
+  · subst hae; simp_all
+  · simp_all
+
+/-! ## Properties 7–12 on `payment`
+
+`payment` is where every signature and every button request comes from (`decide_only_pays`
+below). These theorems describe it directly; the `decide` versions follow. -/
 
 /-- `dest` is on the allowlist that applies to this kind of call: recipients for a
 payment, spenders for an approval. -/
@@ -189,152 +305,178 @@ def listed (cfg : Config) (kind : FnKind) (dest : Array Std.U8 20#usize) : Prop 
   | FnKind.Pay => ∃ j < cfg.n_recipients.val, j < 8 ∧ cfg.recipients.val[j]! = dest
   | FnKind.Grant => ∃ j < cfg.n_spenders.val, j < 8 ∧ cfg.spenders.val[j]! = dest
 
-/-- Every rule an automatic signature needs: the asset has a rule (`a`), the fee is
-within its cap, the amount is within the button ceiling, and either the call revokes an
-approval (charged nothing) or the destination is allowlisted, the amount is within the
-per-transaction cap, `u` is the charge, and the budget still covers it. -/
+/-- Every rule an automatic signature needs: the asset has a rule (`a`), the amount is
+within the button ceiling, the call either revokes an approval or goes to an allowlisted
+destination within the per-transaction cap, and `chargeOk`: the fee is within its cap and
+the charges `u` on `a` and `fu` on the ETH rule `fa` fit their budgets. -/
 def autoSign (cfg : Config) (spent : Spent) (token : Option (Array Std.U8 20#usize))
-    (dest : Array Std.U8 20#usize) (amount : Std.U128) (kind : FnKind) (fee_ok : Bool)
-    (a : Std.Usize) (u : Std.U32) : Prop :=
-  find_asset cfg token = ok (some a) ∧ fee_ok = true ∧
+    (dest : Array Std.U8 20#usize) (amount : Std.U128) (kind : FnKind) (fee : Std.U128)
+    (a : Std.Usize) (u : Std.U32) (fa : Std.Usize) (fu : Std.U32) : Prop :=
+  find_asset cfg token = ok (some a) ∧
   amount.val ≤ (cfg.assets.val[a.val]!).button_cap.val ∧
-  ((kind = FnKind.Grant ∧ amount.val = 0 ∧ u.val = 0) ∨
-   (listed cfg kind dest ∧ amount.val ≤ (cfg.assets.val[a.val]!).per_tx_cap.val ∧
-    charge amount (cfg.assets.val[a.val]!).unit = ok (some u) ∧
-    (spent.units.val[a.val]!).val + u.val ≤ (cfg.assets.val[a.val]!).budget_units.val))
+  ((kind = FnKind.Grant ∧ amount.val = 0) ∨
+   (listed cfg kind dest ∧ amount.val ≤ (cfg.assets.val[a.val]!).per_tx_cap.val)) ∧
+  chargeOk cfg spent a amount fee u fa fu
 
-set_option hygiene false in
-/-- Unfold `payment` down to plain `if`s: every helper call is replaced by its value.
-Uses the names `cfg token dest amount kind spent` of the theorem it runs in. -/
-macro "payment_norm" : tactic => `(tactic| (
+theorem needs_button_post {cfg : Config} {P : Std.Usize → Std.U32 → Std.Usize → Std.U32 → Prop}
+    {r : Reason} (hb : cfg.button_enabled = true) (hr : softReason r = true) :
+    (ok (Decision.NeedsButton r) : Result Decision) ⦃ d => (∀ a u fa fu,
+      d = Decision.Sign a u fa fu → P a u fa fu) ∧
+      (∀ r, d = Decision.NeedsButton r → cfg.button_enabled = true ∧ softReason r = true) ⦄ := by
+  simp only [WP.spec_ok, reduceCtorEq, false_implies, implies_true, true_and,
+    Decision.NeedsButton.injEq]
+  rintro r' rfl; exact ⟨hb, hr⟩
+
+/-- … and for every refusal. -/
+theorem refuse_post {cfg : Config} {P : Std.Usize → Std.U32 → Std.Usize → Std.U32 → Prop}
+    {r : Reason} :
+    (ok (Decision.Refuse r) : Result Decision) ⦃ d => (∀ a u fa fu,
+      d = Decision.Sign a u fa fu → P a u fa fu) ∧
+      (∀ r, d = Decision.NeedsButton r → cfg.button_enabled = true ∧ softReason r = true) ⦄ := by
+  simp
+
+/-- `payment` never panics; it signs only when `autoSign` holds, and asks for a press only
+when the button is enabled, for a soft rule. -/
+theorem payment_spec (cfg : Config) (w : Option (Array Std.U8 20#usize))
+    (spent : Spent) (token : Option (Array Std.U8 20#usize)) (dest : Array Std.U8 20#usize)
+    (amount : Std.U128) (kind : FnKind) (fee : Std.U128) :
+    payment cfg w spent token dest amount kind fee ⦃ d =>
+      (∀ a u fa fu, d = Decision.Sign a u fa fu →
+        autoSign cfg spent token dest amount kind fee a u fa fu) ∧
+      (∀ r, d = Decision.NeedsButton r → cfg.button_enabled = true ∧ softReason r = true) ⦄ := by
+  obtain ⟨o, ho, hsome, -⟩ := spec_iff_ok.mp (find_asset_spec cfg token)
   unfold payment
-  obtain ⟨o, ho, hsome, hnone⟩ := spec_iff_ok.mp (find_asset_spec cfg token)
+  simp only [ho, bind_ok]
+  rcases o with _ | a
+  · simp
+  obtain ⟨-, ha4, -⟩ := hsome a rfl
+  have hidx : a.val < (4#usize).val := by simpa using ha4
+  obtain ⟨d, hd, hpost⟩ := spec_iff_ok.mp (charge_payment_spec cfg spent a amount fee ha4)
   obtain ⟨rP, hrP, hPspec⟩ := spec_iff_ok.mp (contains_spec cfg.recipients cfg.n_recipients dest)
   obtain ⟨rG, hrG, hGspec⟩ := spec_iff_ok.mp (contains_spec cfg.spenders cfg.n_spenders dest)
-  simp only [ho, soft_eq, fnkind_eq_eq, addr_eq_eq, lift, bind_ok]
-  rcases o with _ | a
-  · simp_all [autoSign]
-  obtain ⟨ha_n, ha4, ha_tok⟩ := hsome a rfl
-  clear hsome hnone
-  obtain ⟨co, hco, hcspec⟩ := spec_iff_ok.mp (charge_spec amount (cfg.assets.val[a.val]!).unit)
-  have hidx : a.val < (4#usize).val := by simpa using ha4
-  simp only [index_eq cfg.assets a hidx, index_eq spent.units a hidx, bind_ok]
-  cases kind <;> simp only [hrP, hrG, hco, bind_ok, decide_true, reduceCtorEq, decide_false,
-    Bool.false_eq_true, ite_true, ite_false] <;>
-  rcases co with _ | u <;>
-  (try (
-    have hb := U32.checked_add_bv_spec (spent.units.val[a.val]!) u
-    rcases hck : (spent.units.val[a.val]!).checked_add u with _ | t <;> simp only [hck] at hb ⊢)) <;>
-  cases w <;> simp only [bind_ok]))
+  simp only [index_eq cfg.assets a hidx, soft_eq, fnkind_eq_eq, addr_eq_eq, bind_ok, hd, hrP, hrG]
+  split
+  · cases w <;> cases kind <;> simp only [bind_ok, decide_true, decide_false, ite_true,
+      ite_false, reduceCtorEq, Bool.false_eq_true] <;> (repeat' split) <;> simp_all [softReason]
+  rename_i hcap
+  have hnc : amount.val ≤ (cfg.assets.val[a.val]!).button_cap.val := by scalar_tac
+  have key : ((kind = FnKind.Grant ∧ amount.val = 0) ∨
+      (listed cfg kind dest ∧ amount.val ≤ (cfg.assets.val[a.val]!).per_tx_cap.val)) →
+      (ok d : Result Decision) ⦃ d => (∀ a u fa fu, d = Decision.Sign a u fa fu →
+        autoSign cfg spent token dest amount kind fee a u fa fu) ∧
+      (∀ r, d = Decision.NeedsButton r → cfg.button_enabled = true ∧ softReason r = true) ⦄ := by
+    intro hor
+    simp only [WP.spec_ok]
+    refine ⟨fun a' u fa fu hs => ?_, hpost.2⟩
+    obtain ⟨rfl, hc⟩ := hpost.1 _ _ _ _ hs
+    exact ⟨ho, hnc, hor, hc⟩
+  cases kind <;> simp only [decide_true, decide_false, ite_true, ite_false, reduceCtorEq,
+    bind_ok] at key ⊢ <;> split_ifs with h1 h2
+  all_goals first
+    | exact needs_button_post ‹_› rfl
+    | exact refuse_post
+    | (apply key; simp only [listed]; first
+        | exact Or.inr ⟨hPspec.mp h1, by scalar_tac⟩
+        | exact Or.inr ⟨hGspec.mp h2, by scalar_tac⟩
+        | exact Or.inl ⟨trivial, by simp only [decide_eq_true_eq] at h1; simp [h1]⟩)
+
 
 /-- `payment` asks for a press only when the button is enabled, and only for a soft rule. -/
 theorem payment_button_only_soft (cfg : Config) (w : Option (Array Std.U8 20#usize))
     (spent : Spent) (token : Option (Array Std.U8 20#usize)) (dest : Array Std.U8 20#usize)
-    (amount : Std.U128) (kind : FnKind) (fee_ok : Bool) :
-    payment cfg w spent token dest amount kind fee_ok ⦃ d =>
+    (amount : Std.U128) (kind : FnKind) (fee : Std.U128) :
+    payment cfg w spent token dest amount kind fee ⦃ d =>
       ∀ r, d = Decision.NeedsButton r → cfg.button_enabled = true ∧ softReason r = true ⦄ := by
-  payment_norm
-  all_goals
-    clear hPspec hGspec hcspec hco hrP hrG ho ha_tok ha_n
-    (repeat' split) <;> simp_all [softReason]
+  obtain ⟨d, hd, hp⟩ := spec_iff_ok.mp (payment_spec cfg w spent token dest amount kind fee)
+  rw [hd]; simpa using hp.2
 
-/-- `payment` signs only when `autoSign` holds. -/
-theorem payment_sign_sound (cfg : Config) (w : Option (Array Std.U8 20#usize))
-    (spent : Spent) (token : Option (Array Std.U8 20#usize)) (dest : Array Std.U8 20#usize)
-    (amount : Std.U128) (kind : FnKind) (fee_ok : Bool) :
-    payment cfg w spent token dest amount kind fee_ok ⦃ d =>
-      ∀ a u, d = Decision.Sign a u → autoSign cfg spent token dest amount kind fee_ok a u ⦄ := by
-  payment_norm
-  all_goals (repeat' split)
-  all_goals (simp only [WP.spec_ok]; intro a' u' h; cases h)
-  all_goals
-    clear hcspec hrP hrG
-    simp only [autoSign, listed, ho, true_and]
-    simp_all
+/-- Equation form of `payment_spec` for a signature. -/
+theorem payment_sign_sound_eq {cfg : Config} {w : Option (Array Std.U8 20#usize)}
+    {spent : Spent} {token : Option (Array Std.U8 20#usize)} {dest : Array Std.U8 20#usize}
+    {amount : Std.U128} {kind : FnKind} {fee : Std.U128} {a : Std.Usize} {u : Std.U32}
+    {fa : Std.Usize} {fu : Std.U32}
+    (h : payment cfg w spent token dest amount kind fee = ok (Decision.Sign a u fa fu)) :
+    autoSign cfg spent token dest amount kind fee a u fa fu := by
+  obtain ⟨d, hd, hp⟩ := spec_iff_ok.mp (payment_spec cfg w spent token dest amount kind fee)
+  rw [h, ok_eq_ok] at hd
+  exact hp.1 a u fa fu hd.symm
+
+/-- The index `find_asset` returns is in range. -/
+theorem find_asset_lt {cfg : Config} {token : Option (Array Std.U8 20#usize)} {a : Std.Usize}
+    (h : find_asset cfg token = ok (some a)) :
+    a.val < cfg.n_assets.val ∧ a.val < 4 ∧ (cfg.assets.val[a.val]!).token = token :=
+  (spec_iff_ok.mp (find_asset_spec cfg token)).elim
+    (fun o ⟨ho, hs, _⟩ => by rw [h, ok_eq_ok] at ho; subst ho; exact hs a rfl)
 
 /-- When `autoSign` holds, `payment` signs. -/
 theorem payment_sign_complete (cfg : Config) (w : Option (Array Std.U8 20#usize))
     (spent : Spent) (token : Option (Array Std.U8 20#usize)) (dest : Array Std.U8 20#usize)
-    (amount : Std.U128) (kind : FnKind) (fee_ok : Bool) (a : Std.Usize) (u : Std.U32)
-    (h : autoSign cfg spent token dest amount kind fee_ok a u) :
-    payment cfg w spent token dest amount kind fee_ok = ok (Decision.Sign a u) := by
-  obtain ⟨hfa, hfee, hcap, hrest⟩ := h
-  obtain ⟨-, ha4, -⟩ := (spec_iff_ok.mp (find_asset_spec cfg token)).elim
-    (fun o ⟨ho, hs, _⟩ => by rw [hfa, ok_eq_ok] at ho; subst ho; exact hs a rfl)
+    (amount : Std.U128) (kind : FnKind) (fee : Std.U128) (a : Std.Usize) (u : Std.U32)
+    (fa : Std.Usize) (fu : Std.U32)
+    (h : autoSign cfg spent token dest amount kind fee a u fa fu) :
+    payment cfg w spent token dest amount kind fee = ok (Decision.Sign a u fa fu) := by
+  obtain ⟨hfa, hcap, hrest, hch⟩ := h
+  obtain ⟨-, ha4, -⟩ := find_asset_lt hfa
   have hidx : a.val < (4#usize).val := by simpa using ha4
   have hnc : ¬ amount > (cfg.assets.val[a.val]!).button_cap := by scalar_tac
+  have hcp := charge_payment_complete cfg spent a amount fee u fa fu ha4 hch
   unfold payment
-  simp only [hfa, bind_ok, index_eq cfg.assets a hidx, index_eq spent.units a hidx, hnc,
-    ite_false, soft_eq, fnkind_eq_eq, lift, hfee, ite_true]
-  rcases hrest with ⟨rfl, h0, hu0⟩ | ⟨hl, htx, hch, hbud⟩
+  simp only [hfa, bind_ok, index_eq cfg.assets a hidx, hnc, ite_false, fnkind_eq_eq]
+  rcases hrest with ⟨rfl, h0⟩ | ⟨hl, htx⟩
   · have ha0 : amount = 0#u128 := UScalar.eq_of_val_eq (by simpa using h0)
-    have hu0' : u = 0#u32 := UScalar.eq_of_val_eq (by simpa using hu0)
-    simp [ha0, hu0']
+    subst ha0
+    simp only [decide_true, ite_true, bind_ok, hcp]
   · have hntx : ¬ amount > (cfg.assets.val[a.val]!).per_tx_cap := by scalar_tac
-    have hb := U32.checked_add_bv_spec (spent.units.val[a.val]!) u
-    rcases hck : (spent.units.val[a.val]!).checked_add u with _ | t
-    · rw [hck] at hb; scalar_tac
-    · rw [hck] at hb
-      have hnb : ¬ t > (cfg.assets.val[a.val]!).budget_units := by scalar_tac
-      cases kind <;> simp only [listed] at hl
-      · simp only [decide_false, reduceCtorEq, Bool.false_eq_true, ite_false,
-          contains_eq_true hl, bind_ok, hntx, hch, hck, hnb, ite_true]
-      · simp only [decide_true, ite_true]
-        by_cases ha0 : amount = 0#u128
-        · have hu0 : u.val = 0 := by
-            have := (charge_some hch).2.2 0 (by simp [ha0])
-            omega
-          simp [ha0, UScalar.eq_of_val_eq (by simpa using hu0 : u.val = (0#u32).val)]
-        · simp only [ha0, ite_false, contains_eq_true hl, bind_ok, hntx, hch, hck, hnb,
-            ite_true]
-
-/-- Equation form of `payment_sign_sound`. -/
-theorem payment_sign_sound_eq {cfg : Config} {w : Option (Array Std.U8 20#usize)}
-    {spent : Spent} {token : Option (Array Std.U8 20#usize)} {dest : Array Std.U8 20#usize}
-    {amount : Std.U128} {kind : FnKind} {fee_ok : Bool} {a : Std.Usize} {u : Std.U32}
-    (h : payment cfg w spent token dest amount kind fee_ok = ok (Decision.Sign a u)) :
-    autoSign cfg spent token dest amount kind fee_ok a u := by
-  obtain ⟨d, hd, hp⟩ := spec_iff_ok.mp (payment_sign_sound cfg w spent token dest amount kind fee_ok)
-  rw [h, ok_eq_ok] at hd
-  exact hp a u hd.symm
+    cases kind <;> simp only [listed] at hl
+    · simp only [decide_false, reduceCtorEq, ite_false, bind_ok, Bool.false_eq_true,
+        contains_eq_true hl, ite_true, hntx, hcp]
+    · by_cases ha0 : amount = 0#u128
+      · subst ha0
+        simp only [decide_true, ite_true, bind_ok, hcp]
+      · simp only [decide_true, ite_true, bind_ok, ha0, decide_false, Bool.false_eq_true,
+          ite_false, contains_eq_true hl, hntx, hcp]
 
 /-- A signature after spending more is also a signature after spending less. -/
 theorem payment_more_spent (cfg : Config) (w : Option (Array Std.U8 20#usize))
     (spent spent' : Spent) (token : Option (Array Std.U8 20#usize)) (dest : Array Std.U8 20#usize)
-    (amount : Std.U128) (kind : FnKind) (fee_ok : Bool) (a : Std.Usize) (u : Std.U32)
+    (amount : Std.U128) (kind : FnKind) (fee : Std.U128) (a : Std.Usize) (u : Std.U32)
+    (fa : Std.Usize) (fu : Std.U32)
     (hle : ∀ i < 4, (spent.units.val[i]!).val ≤ (spent'.units.val[i]!).val)
-    (h : payment cfg w spent' token dest amount kind fee_ok = ok (Decision.Sign a u)) :
-    payment cfg w spent token dest amount kind fee_ok = ok (Decision.Sign a u) := by
-  obtain ⟨hfa, hfee, hcap, hrest⟩ := payment_sign_sound_eq h
-  obtain ⟨-, ha4, -⟩ := (spec_iff_ok.mp (find_asset_spec cfg token)).elim
-    (fun o ⟨ho, hs, _⟩ => by rw [hfa, ok_eq_ok] at ho; subst ho; exact hs a rfl)
+    (h : payment cfg w spent' token dest amount kind fee = ok (Decision.Sign a u fa fu)) :
+    payment cfg w spent token dest amount kind fee = ok (Decision.Sign a u fa fu) := by
+  obtain ⟨hfa, hcap, hrest, hfee, hc, hfa', hfc, hA, hB⟩ := payment_sign_sound_eq h
+  obtain ⟨-, ha4, -⟩ := find_asset_lt hfa
+  obtain ⟨-, hf4, -⟩ := find_asset_lt hfa'
   apply payment_sign_complete
-  refine ⟨hfa, hfee, hcap, ?_⟩
-  rcases hrest with h1 | ⟨hl, htx, hch, hbud⟩
-  · exact Or.inl h1
-  · exact Or.inr ⟨hl, htx, hch, by have := hle a.val ha4; omega⟩
+  exact ⟨hfa, hcap, hrest, hfee, hc, hfa', hfc,
+    by have := hle a.val ha4; omega, by have := hle fa.val hf4; omega⟩
 
 /-- The exact answer of `payment` above the asset's button ceiling. -/
 theorem payment_above_ceiling (cfg : Config) (w : Option (Array Std.U8 20#usize))
     (spent : Spent) (token : Option (Array Std.U8 20#usize)) (dest : Array Std.U8 20#usize)
-    (amount : Std.U128) (kind : FnKind) (fee_ok : Bool) (a : Std.Usize)
+    (amount : Std.U128) (kind : FnKind) (fee : Std.U128) (a : Std.Usize)
     (hfa : find_asset cfg token = ok (some a))
     (hcap : (cfg.assets.val[a.val]!).button_cap.val < amount.val) :
-    payment cfg w spent token dest amount kind fee_ok =
+    payment cfg w spent token dest amount kind fee =
       ok (if kind = FnKind.Pay ∧ w = some dest then
-            (if fee_ok then
+            (if fee.val ≤ cfg.max_fee.val then
               (if cfg.button_enabled then Decision.NeedsButton Reason.ToWhitelisted
                else Decision.Refuse Reason.ToWhitelisted)
              else Decision.Refuse Reason.FeeTooHigh)
           else Decision.Refuse Reason.AboveButtonCap) := by
-  obtain ⟨-, ha4, -⟩ := (spec_iff_ok.mp (find_asset_spec cfg token)).elim
-    (fun o ⟨ho, hs, _⟩ => by rw [hfa, ok_eq_ok] at ho; subst ho; exact hs a rfl)
+  obtain ⟨-, ha4, -⟩ := find_asset_lt hfa
   have hidx : a.val < (4#usize).val := by simpa using ha4
   have hc : amount > (cfg.assets.val[a.val]!).button_cap := by scalar_tac
+  have hf : (fee > cfg.max_fee) = ¬ (fee.val ≤ cfg.max_fee.val) := by
+    apply propext; constructor <;> intro h <;> scalar_tac
   unfold payment
   simp only [hfa, bind_ok, index_eq cfg.assets a hidx, hc, ite_true, soft_eq, fnkind_eq_eq,
-    addr_eq_eq]
-  cases w <;> cases kind <;> cases fee_ok <;> simp <;> split <;> simp_all
+    addr_eq_eq, hf]
+  cases w <;> cases kind <;> simp
+  split <;> simp_all
+  by_cases hf : fee.val ≤ cfg.max_fee.val
+  · simp [hf, Nat.not_lt.mpr hf]
+  · simp [hf, Nat.lt_of_not_le hf]
 
 /-! ## From `decide` to `payment` -/
 
@@ -346,8 +488,8 @@ def asPayment : Class → Option (Option (Array Std.U8 20#usize) × Array Std.U8
   | _ => none
 
 /-- For a transaction on the right chain with a fee that fits in 128 bits, `decide` returns
-whatever `payment` returns for the payment the data decodes to, with `fee_ok` meaning
-`gas_limit · max_fee_per_gas ≤ cfg.max_fee`. -/
+whatever `payment` returns for the payment the data decodes to, with the fee
+`gas_limit · max_fee_per_gas`. -/
 theorem decide_pays (cfg : Config) (w : Option (Array Std.U8 20#usize)) (spent : Spent)
     (chain_id : Std.U64) (dest : Option (Array Std.U8 20#usize)) (value : Std.U128)
     (gas_limit : Std.U64) (max_fee : Std.U128) (data : Slice Std.U8) (c : Class)
@@ -355,9 +497,9 @@ theorem decide_pays (cfg : Config) (w : Option (Array Std.U8 20#usize)) (spent :
     (kind : FnKind)
     (hchain : chain_id = cfg.chain_id) (hfit : gas_limit.val * max_fee.val ≤ U128.max)
     (hc : classify dest value data = ok c) (hp : asPayment c = some (token, recv, amount, kind)) :
-    decide cfg w spent true (Request.Tx chain_id dest value gas_limit max_fee) data =
-      payment cfg w spent token recv amount kind
-        (Decidable.decide (gas_limit.val * max_fee.val ≤ cfg.max_fee.val)) := by
+    ∃ fee : Std.U128, fee.val = gas_limit.val * max_fee.val ∧
+      decide cfg w spent true (Request.Tx chain_id dest value gas_limit max_fee) data =
+        payment cfg w spent token recv amount kind fee := by
   subst hchain
   simp only [decide, decide_tx, bne_self_eq_false, Bool.false_eq_true, ite_false, ite_true]
   have hm := U128.checked_mul_bv_spec (UScalar.cast .U128 gas_limit) max_fee
@@ -365,18 +507,17 @@ theorem decide_pays (cfg : Config) (w : Option (Array Std.U8 20#usize)) (spent :
   · rw [hmul] at hm; simp at hm; omega
   rw [hmul] at hm
   simp only [U64.cast_U128_val_eq] at hm
-  have hle : (z ≤ cfg.max_fee) = (gas_limit.val * max_fee.val ≤ cfg.max_fee.val) := by
-    apply propext; constructor <;> intro h <;> scalar_tac
+  refine ⟨z, hm.2.1, ?_⟩
   simp only [lift, bind_ok, hmul, hc]
   cases c <;> simp only [asPayment, reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at hp
   · obtain ⟨rfl, rfl, rfl, rfl⟩ := hp
-    simp [hle]
+    simp
   · rename_i f t r n
     obtain ⟨rfl, rfl, rfl, rfl⟩ := hp
     obtain ⟨-, -, -, ⟨row, hrow, -⟩, -⟩ := exact_calls_only dest value data f t r n hc
     have hf : f.val < (2#usize).val := by
       have := (List.getElem?_eq_some_iff.mp hrow).1; simpa [FUNCTIONS] using this
-    simp [index_eq FUNCTIONS f hf, hle]
+    simp [index_eq FUNCTIONS f hf]
 
 /-- Every decision other than a refusal comes from `payment`: the config is current, the
 request is a transaction on the right chain, its fee fits in 128 bits, and its data decodes
@@ -388,8 +529,8 @@ theorem decide_only_pays {cfg : Config} {w : Option (Array Std.U8 20#usize)} {sp
       req = Request.Tx chain_id dest value gas_limit max_fee ∧ chain_id = cfg.chain_id ∧
       gas_limit.val * max_fee.val ≤ U128.max ∧ classify dest value data = ok c ∧
       asPayment c = some (token, recv, amount, kind) ∧
-      payment cfg w spent token recv amount kind
-        (Decidable.decide (gas_limit.val * max_fee.val ≤ cfg.max_fee.val)) = ok d := by
+      ∃ fee : Std.U128, fee.val = gas_limit.val * max_fee.val ∧
+        payment cfg w spent token recv amount kind fee = ok d := by
   cases epoch_ok
   · rw [outdated_config_locks, ok_eq_ok] at h; exact absurd h.symm (hd _)
   refine ⟨rfl, ?_⟩
@@ -416,67 +557,127 @@ theorem decide_only_pays {cfg : Config} {w : Option (Array Std.U8 20#usize)} {sp
     · obtain ⟨r, hr⟩ := rejected_calls_refused cfg w spent cfg.chain_id dest value gas_limit
         max_fee data c hc (by cases c <;> simp_all [asPayment, rejected])
       rw [hr, ok_eq_ok] at h; exact absurd h.symm (hd _)
-    · refine ⟨_, dest, value, gas_limit, max_fee, c, token, recv, amount, kind, rfl, rfl, hfit,
-        hc, hp, ?_⟩
-      rw [← decide_pays cfg w spent cfg.chain_id dest value gas_limit max_fee data c token recv
-        amount kind rfl hfit hc hp]
-      exact h
+    · obtain ⟨fee, hfee, hdp⟩ := decide_pays cfg w spent cfg.chain_id dest value gas_limit
+        max_fee data c token recv amount kind rfl hfit hc hp
+      exact ⟨_, dest, value, gas_limit, max_fee, c, token, recv, amount, kind, rfl, rfl, hfit,
+        hc, hp, fee, hfee, hdp ▸ h⟩
+
+/-- `decide` never panics or overflows: it always returns a decision. -/
+theorem decide_total (cfg : Config) (w : Option (Array Std.U8 20#usize)) (spent : Spent)
+    (epoch_ok : Bool) (req : Request) (data : Slice Std.U8) :
+    ∃ d, decide cfg w spent epoch_ok req data = ok d := by
+  cases epoch_ok
+  · exact ⟨_, outdated_config_locks cfg w spent req data⟩
+  obtain ⟨hM, hE, hP, hO⟩ := non_payment_requests_refused cfg w spent true data
+  cases req with
+  | Message => exact ⟨_, hM⟩
+  | Eip7702 => exact ⟨_, hE⟩
+  | PreEip155 => exact ⟨_, hP⟩
+  | Oversized => exact ⟨_, hO⟩
+  | Tx chain_id dest value gas_limit max_fee =>
+    by_cases hchain : chain_id = cfg.chain_id
+    swap
+    · exact ⟨_, other_chain_refused cfg w spent chain_id dest value gas_limit max_fee data hchain⟩
+    subst hchain
+    by_cases hfit : gas_limit.val * max_fee.val ≤ U128.max
+    swap
+    · exact ⟨_, fee_overflow_refused cfg w spent dest value gas_limit max_fee data (by omega)⟩
+    obtain ⟨c, hc⟩ := classify_total dest value data
+    rcases hp : asPayment c with _ | ⟨token, recv, amount, kind⟩
+    · obtain ⟨r, hr⟩ := rejected_calls_refused cfg w spent cfg.chain_id dest value gas_limit
+        max_fee data c hc (by cases c <;> simp_all [asPayment, rejected])
+      exact ⟨_, hr⟩
+    · obtain ⟨fee, -, hdp⟩ := decide_pays cfg w spent cfg.chain_id dest value gas_limit
+        max_fee data c token recv amount kind rfl hfit hc hp
+      obtain ⟨d, hd, -⟩ := spec_iff_ok.mp (payment_spec cfg w spent token recv amount kind fee)
+      exact ⟨d, hdp ▸ hd⟩
 
 /-! ## Property 7: an automatic signature means every rule held -/
 
 /-- A signature without a press happens only when every rule holds: the config is current,
-the transaction is on the right chain, its fee is within the fee cap, and the payment it
-decodes to passes `autoSign` (asset known, under the ceiling, allowlisted or a revoke,
-under the per-transaction cap, charged exactly, within the budget). -/
+the transaction is on the right chain, and the payment it decodes to passes `autoSign`
+with the transaction's fee (asset known, under the ceiling, allowlisted or a revoke, under
+the per-transaction cap, fee within its cap, value and fee charged, both within budget). -/
 theorem auto_sign_all_rules {cfg : Config} {w : Option (Array Std.U8 20#usize)}
     {spent : Spent} {epoch_ok : Bool} {req : Request} {data : Slice Std.U8}
-    {a : Std.Usize} {u : Std.U32}
-    (h : decide cfg w spent epoch_ok req data = ok (Decision.Sign a u)) :
+    {a : Std.Usize} {u : Std.U32} {fa : Std.Usize} {fu : Std.U32}
+    (h : decide cfg w spent epoch_ok req data = ok (Decision.Sign a u fa fu)) :
     epoch_ok = true ∧ ∃ chain_id dest value gas_limit max_fee c token recv amount kind,
       req = Request.Tx chain_id dest value gas_limit max_fee ∧ chain_id = cfg.chain_id ∧
       classify dest value data = ok c ∧ asPayment c = some (token, recv, amount, kind) ∧
-      gas_limit.val * max_fee.val ≤ cfg.max_fee.val ∧
-      autoSign cfg spent token recv amount kind true a u := by
+      ∃ fee : Std.U128, fee.val = gas_limit.val * max_fee.val ∧
+        autoSign cfg spent token recv amount kind fee a u fa fu := by
   obtain ⟨he, chain_id, dest, value, gas_limit, max_fee, c, token, recv, amount, kind,
-    hreq, hchain, -, hc, hp, hpay⟩ := decide_only_pays h (by simp)
-  obtain ⟨hfa, hfee, hrest⟩ := payment_sign_sound_eq hpay
+    hreq, hchain, -, hc, hp, fee, hfee, hpay⟩ := decide_only_pays h (by simp)
   exact ⟨he, chain_id, dest, value, gas_limit, max_fee, c, token, recv, amount, kind, hreq,
-    hchain, hc, hp, by simpa using hfee, hfa, rfl, hrest⟩
+    hchain, hc, hp, fee, hfee, payment_sign_sound_eq hpay⟩
 
 /-- And the converse: when every rule holds, the payment is signed without a press,
-charging exactly `u` units to asset `a`. -/
+charging `u` units to asset `a` and `fu` units to the ETH rule `fa`. -/
 theorem all_rules_auto_sign (cfg : Config) (w : Option (Array Std.U8 20#usize))
     (spent : Spent) (chain_id : Std.U64) (dest : Option (Array Std.U8 20#usize))
     (value : Std.U128) (gas_limit : Std.U64) (max_fee : Std.U128) (data : Slice Std.U8)
     (c : Class) (token : Option (Array Std.U8 20#usize)) (recv : Array Std.U8 20#usize)
-    (amount : Std.U128) (kind : FnKind) (a : Std.Usize) (u : Std.U32)
-    (hchain : chain_id = cfg.chain_id) (hfee : gas_limit.val * max_fee.val ≤ cfg.max_fee.val)
+    (amount : Std.U128) (kind : FnKind) (fee : Std.U128) (a : Std.Usize) (u : Std.U32)
+    (fa : Std.Usize) (fu : Std.U32)
+    (hchain : chain_id = cfg.chain_id) (hfee : fee.val = gas_limit.val * max_fee.val)
     (hc : classify dest value data = ok c) (hp : asPayment c = some (token, recv, amount, kind))
-    (hs : autoSign cfg spent token recv amount kind true a u) :
+    (hs : autoSign cfg spent token recv amount kind fee a u fa fu) :
     decide cfg w spent true (Request.Tx chain_id dest value gas_limit max_fee) data
-      = ok (Decision.Sign a u) := by
-  rw [decide_pays cfg w spent chain_id dest value gas_limit max_fee data c token recv amount
-    kind hchain (by have := cfg.max_fee.hBounds; scalar_tac) hc hp]
-  obtain ⟨hfa, -, hrest⟩ := hs
-  exact payment_sign_complete cfg w spent token recv amount kind _ a u
-    ⟨hfa, by simpa using hfee, hrest⟩
+      = ok (Decision.Sign a u fa fu) := by
+  obtain ⟨fee', hfee', hdp⟩ := decide_pays cfg w spent chain_id dest value gas_limit max_fee
+    data c token recv amount kind hchain (by have := fee.hBounds; scalar_tac) hc hp
+  have : fee' = fee := UScalar.eq_of_val_eq (by omega)
+  subst this
+  rw [hdp]
+  exact payment_sign_complete cfg w spent token recv amount kind _ a u fa fu hs
+
+/-- Every automatic signature is paid for from the budgets: it charges at least one unit,
+its units cover its amount, its fee is charged to the ETH rule `fa` and the fee units cover
+the fee, and both budgets cover the spending after the charge. So between two refills,
+everything signed without a press, value and fees, stays within the configured budgets. -/
+theorem auto_sign_is_charged {cfg : Config} {w : Option (Array Std.U8 20#usize)}
+    {spent : Spent} {epoch_ok : Bool} {req : Request} {data : Slice Std.U8}
+    {a : Std.Usize} {u : Std.U32} {fa : Std.Usize} {fu : Std.U32}
+    (h : decide cfg w spent epoch_ok req data = ok (Decision.Sign a u fa fu)) :
+    ∃ chain_id dest value gas_limit max_fee c token recv amount kind,
+      req = Request.Tx chain_id dest value gas_limit max_fee ∧
+      classify dest value data = ok c ∧ asPayment c = some (token, recv, amount, kind) ∧
+      1 ≤ u.val ∧ amount.val ≤ u.val * (cfg.assets.val[a.val]!).unit.val ∧
+      fa.val < cfg.n_assets.val ∧ (cfg.assets.val[fa.val]!).token = none ∧
+      gas_limit.val * max_fee.val ≤ fu.val * (cfg.assets.val[fa.val]!).unit.val ∧
+      (spent.units.val[a.val]!).val + u.val + (if a = fa then fu.val else 0)
+        ≤ (cfg.assets.val[a.val]!).budget_units.val ∧
+      (spent.units.val[fa.val]!).val + fu.val + (if a = fa then u.val else 0)
+        ≤ (cfg.assets.val[fa.val]!).budget_units.val := by
+  obtain ⟨-, chain_id, dest, value, gas_limit, max_fee, c, token, recv, amount, kind, hreq, -,
+    hc, hp, fee, hfee, -, -, -, -, ⟨k, hk, hu⟩, hfa, hfc, hA, hB⟩ := auto_sign_all_rules h
+  obtain ⟨hn, -, htok⟩ := find_asset_lt hfa
+  have hcov := (charge_covers_amount hk).1
+  have hfcov := (charge_covers_amount hfc).1
+  refine ⟨chain_id, dest, value, gas_limit, max_fee, c, token, recv, amount, kind, hreq, hc, hp,
+    by omega, Nat.le_trans hcov (Nat.mul_le_mul_right _ (by omega)), hn, htok,
+    by rw [← hfee]; exact hfcov, hA, hB⟩
 
 /-! ## Property 8: more spending never helps -/
 
 /-- If a request is signed automatically after spending `spent'`, it is also signed, with
-the same charge, after spending less (`spent ≤ spent'` for every asset). So having spent
+the same charges, after spending less (`spent ≤ spent'` for every asset). So having spent
 more never turns a refusal or a button request into a signature. -/
 theorem more_spending_never_helps {cfg : Config} {w : Option (Array Std.U8 20#usize)}
     {spent spent' : Spent} {epoch_ok : Bool} {req : Request} {data : Slice Std.U8}
-    {a : Std.Usize} {u : Std.U32}
+    {a : Std.Usize} {u : Std.U32} {fa : Std.Usize} {fu : Std.U32}
     (hle : ∀ i < 4, (spent.units.val[i]!).val ≤ (spent'.units.val[i]!).val)
-    (h : decide cfg w spent' epoch_ok req data = ok (Decision.Sign a u)) :
-    decide cfg w spent epoch_ok req data = ok (Decision.Sign a u) := by
+    (h : decide cfg w spent' epoch_ok req data = ok (Decision.Sign a u fa fu)) :
+    decide cfg w spent epoch_ok req data = ok (Decision.Sign a u fa fu) := by
   obtain ⟨rfl, chain_id, dest, value, gas_limit, max_fee, c, token, recv, amount, kind,
-    rfl, hchain, hfit, hc, hp, hpay⟩ := decide_only_pays h (by simp)
-  rw [decide_pays cfg w spent chain_id dest value gas_limit max_fee data c token recv amount
-    kind hchain hfit hc hp]
-  exact payment_more_spent cfg w spent spent' token recv amount kind _ a u hle hpay
+    rfl, hchain, hfit, hc, hp, fee, hfee, hpay⟩ := decide_only_pays h (by simp)
+  obtain ⟨fee', hfee', hdp⟩ := decide_pays cfg w spent chain_id dest value gas_limit max_fee
+    data c token recv amount kind hchain hfit hc hp
+  have : fee' = fee := UScalar.eq_of_val_eq (by omega)
+  subst this
+  rw [hdp]
+  exact payment_more_spent cfg w spent spent' token recv amount kind _ a u fa fu hle hpay
 
 /-! ## Properties 9 and 10: the button ceiling is hard; the whitelisted address is a
 narrow exception -/
@@ -501,41 +702,44 @@ theorem above_button_ceiling (cfg : Config) (w : Option (Array Std.U8 20#usize))
                else Decision.Refuse Reason.ToWhitelisted)
              else Decision.Refuse Reason.FeeTooHigh)
           else Decision.Refuse Reason.AboveButtonCap) := by
-  rw [decide_pays cfg w spent chain_id dest value gas_limit max_fee data c token recv amount
-    kind hchain hfit hc hp, payment_above_ceiling cfg w spent token recv amount kind _ a hfa hcap]
-  simp only [decide_eq_true_eq]
+  obtain ⟨fee, hfee, hdp⟩ := decide_pays cfg w spent chain_id dest value gas_limit max_fee
+    data c token recv amount kind hchain hfit hc hp
+  rw [hdp, payment_above_ceiling cfg w spent token recv amount kind _ a hfa hcap, hfee]
 
-/-! ## Property 11: revoking an approval is always allowed -/
+/-! ## Property 11: revoking an approval needs no allowlist -/
 
-/-- An approval of zero for a token that has a rule is signed without a press and charged
-nothing, whatever the spender, as long as the fee is within its cap. -/
-theorem revoke_always_allowed (cfg : Config) (w : Option (Array Std.U8 20#usize))
+/-- An approval of zero for a token that has a rule is signed without a press whatever the
+spender, as long as the fee is within its cap and the budgets cover one unit of the token
+and the fee: revoking only lowers risk, but it is still charged. -/
+theorem revoke_any_spender (cfg : Config) (w : Option (Array Std.U8 20#usize))
     (spent : Spent) (chain_id : Std.U64) (dest : Option (Array Std.U8 20#usize))
     (value : Std.U128) (gas_limit : Std.U64) (max_fee : Std.U128) (data : Slice Std.U8)
-    (f : Std.Usize) (t spender : Array Std.U8 20#usize) (a : Std.Usize)
-    (hchain : chain_id = cfg.chain_id) (hfee : gas_limit.val * max_fee.val ≤ cfg.max_fee.val)
+    (f : Std.Usize) (t spender : Array Std.U8 20#usize) (fee : Std.U128) (a : Std.Usize)
+    (u : Std.U32) (fa : Std.Usize) (fu : Std.U32)
+    (hchain : chain_id = cfg.chain_id) (hfee : fee.val = gas_limit.val * max_fee.val)
     (hc : classify dest value data = ok (Class.Call f t spender 0#u128))
     (hk : (FUNCTIONS.val[f.val]!).kind = FnKind.Grant)
-    (hfa : find_asset cfg (some t) = ok (some a)) :
+    (hfa : find_asset cfg (some t) = ok (some a))
+    (hch : chargeOk cfg spent a 0#u128 fee u fa fu) :
     decide cfg w spent true (Request.Tx chain_id dest value gas_limit max_fee) data
-      = ok (Decision.Sign a 0#u32) :=
+      = ok (Decision.Sign a u fa fu) :=
   all_rules_auto_sign cfg w spent chain_id dest value gas_limit max_fee data _ (some t) spender
-    0#u128 FnKind.Grant a 0#u32 hchain hfee hc (by simp only [asPayment, hk])
-    ⟨hfa, rfl, by simp, Or.inl ⟨rfl, by simp, by simp⟩⟩
+    0#u128 FnKind.Grant fee a u fa fu hchain hfee hc (by simp only [asPayment, hk])
+    ⟨hfa, by simp, Or.inl ⟨rfl, by simp⟩, hch⟩
 
 /-! ## Property 12: the button only covers soft rules -/
 
 /-- A button request only happens when the button is enabled, and only for an unknown
-recipient, an amount above the per-transaction cap, a used-up budget, a fee above its cap,
-or a payment to the whitelisted address above the ceiling. -/
+recipient, an amount above the per-transaction cap, a used-up budget, a fee above its cap
+or without an ETH budget, or a payment to the whitelisted address above the ceiling. -/
 theorem button_only_soft_rules {cfg : Config} {w : Option (Array Std.U8 20#usize)}
     {spent : Spent} {epoch_ok : Bool} {req : Request} {data : Slice Std.U8} {r : Reason}
     (h : decide cfg w spent epoch_ok req data = ok (Decision.NeedsButton r)) :
     cfg.button_enabled = true ∧ softReason r = true := by
-  obtain ⟨_, _, _, _, _, _, _, token, recv, amount, kind, _, _, _, _, _, hpay⟩ :=
+  obtain ⟨_, _, _, _, _, _, _, token, recv, amount, kind, _, _, _, _, _, fee, _, hpay⟩ :=
     decide_only_pays h (by simp)
   obtain ⟨d, hd, hpost⟩ := spec_iff_ok.mp
-    (payment_button_only_soft cfg w spent token recv amount kind _)
+    (payment_button_only_soft cfg w spent token recv amount kind fee)
   rw [hpay, ok_eq_ok] at hd
   exact hpost r hd.symm
 

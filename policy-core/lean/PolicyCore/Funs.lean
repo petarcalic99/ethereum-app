@@ -139,34 +139,34 @@ def FUNCTIONS : Array FnRow 2#usize :=
     ]
 
 /-- [policy_core::{impl core::clone::Clone for policy_core::Class}::clone]:
-    Source: 'src/lib.rs', lines 89:9-89:14
+    Source: 'src/lib.rs', lines 90:9-90:14
     Visibility: public -/
 def Class.Insts.CoreCloneClone.clone (self : Class) : Result Class := do
   ok self
 
 /-- Trait implementation: [policy_core::{impl core::clone::Clone for policy_core::Class}]
-    Source: 'src/lib.rs', lines 89:9-89:14 -/
+    Source: 'src/lib.rs', lines 90:9-90:14 -/
 @[reducible]
 def Class.Insts.CoreCloneClone : core.clone.Clone Class := {
   clone := Class.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [policy_core::{impl core::marker::Copy for policy_core::Class}]
-    Source: 'src/lib.rs', lines 89:16-89:20 -/
+    Source: 'src/lib.rs', lines 90:16-90:20 -/
 @[reducible]
 def Class.Insts.CoreMarkerCopy : core.marker.Copy Class := {
   cloneInst := Class.Insts.CoreCloneClone
 }
 
 /-- Trait implementation: [policy_core::{impl core::marker::StructuralPartialEq for policy_core::Class}]
-    Source: 'src/lib.rs', lines 89:22-89:31 -/
+    Source: 'src/lib.rs', lines 90:22-90:31 -/
 @[reducible]
 def Class.Insts.CoreMarkerStructuralPartialEq : core.marker.StructuralPartialEq
   Class := {
 }
 
 /-- [policy_core::{impl core::cmp::PartialEq<policy_core::Class> for policy_core::Class}::eq]:
-    Source: 'src/lib.rs', lines 89:22-89:31
+    Source: 'src/lib.rs', lines 90:22-90:31
     Visibility: public -/
 def Class.Insts.CoreCmpPartialEqClass.eq
   (self : Class) (other : Class) : Result Bool := do
@@ -223,21 +223,21 @@ def Class.Insts.CoreCmpPartialEqClass.eq
   else ok false
 
 /-- Trait implementation: [policy_core::{impl core::cmp::PartialEq<policy_core::Class> for policy_core::Class}]
-    Source: 'src/lib.rs', lines 89:22-89:31 -/
+    Source: 'src/lib.rs', lines 90:22-90:31 -/
 @[reducible]
 def Class.Insts.CoreCmpPartialEqClass : core.cmp.PartialEq Class Class := {
   eq := Class.Insts.CoreCmpPartialEqClass.eq
 }
 
 /-- [policy_core::{impl core::cmp::Eq for policy_core::Class}::assert_fields_are_eq]:
-    Source: 'src/lib.rs', lines 89:33-89:35
+    Source: 'src/lib.rs', lines 90:33-90:35
     Visibility: public -/
 def Class.Insts.CoreCmpEq.assert_fields_are_eq
   (self : Class) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [policy_core::{impl core::cmp::Eq for policy_core::Class}]
-    Source: 'src/lib.rs', lines 89:33-89:35 -/
+    Source: 'src/lib.rs', lines 90:33-90:35 -/
 @[reducible]
 def Class.Insts.CoreCmpEq : core.cmp.Eq Class := {
   partialEqInst := Class.Insts.CoreCmpPartialEqClass
@@ -245,7 +245,7 @@ def Class.Insts.CoreCmpEq : core.cmp.Eq Class := {
 }
 
 /-- [policy_core::{impl core::fmt::Debug for policy_core::Class}::fmt]:
-    Source: 'src/lib.rs', lines 89:37-89:42
+    Source: 'src/lib.rs', lines 90:37-90:42
     Visibility: public -/
 def Class.Insts.CoreFmtDebug.fmt
   (self : Class) (f : core.fmt.Formatter) :
@@ -277,41 +277,41 @@ def Class.Insts.CoreFmtDebug.fmt
   | Class.Oversized => core.fmt.Formatter.write_str f (toStr "Oversized")
 
 /-- Trait implementation: [policy_core::{impl core::fmt::Debug for policy_core::Class}]
-    Source: 'src/lib.rs', lines 89:37-89:42 -/
+    Source: 'src/lib.rs', lines 90:37-90:42 -/
 @[reducible]
 def Class.Insts.CoreFmtDebug : core.fmt.Debug Class := {
   fmt := Class.Insts.CoreFmtDebug.fmt
 }
 
 /-- [policy_core::{impl core::clone::Clone for policy_core::Reason}::clone]:
-    Source: 'src/lib.rs', lines 101:9-101:14
+    Source: 'src/lib.rs', lines 102:9-102:14
     Visibility: public -/
 def Reason.Insts.CoreCloneClone.clone (self : Reason) : Result Reason := do
   ok self
 
 /-- Trait implementation: [policy_core::{impl core::clone::Clone for policy_core::Reason}]
-    Source: 'src/lib.rs', lines 101:9-101:14 -/
+    Source: 'src/lib.rs', lines 102:9-102:14 -/
 @[reducible]
 def Reason.Insts.CoreCloneClone : core.clone.Clone Reason := {
   clone := Reason.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [policy_core::{impl core::marker::Copy for policy_core::Reason}]
-    Source: 'src/lib.rs', lines 101:16-101:20 -/
+    Source: 'src/lib.rs', lines 102:16-102:20 -/
 @[reducible]
 def Reason.Insts.CoreMarkerCopy : core.marker.Copy Reason := {
   cloneInst := Reason.Insts.CoreCloneClone
 }
 
 /-- Trait implementation: [policy_core::{impl core::marker::StructuralPartialEq for policy_core::Reason}]
-    Source: 'src/lib.rs', lines 101:22-101:31 -/
+    Source: 'src/lib.rs', lines 102:22-102:31 -/
 @[reducible]
 def Reason.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq Reason := {
 }
 
 /-- [policy_core::{impl core::cmp::PartialEq<policy_core::Reason> for policy_core::Reason}::eq]:
-    Source: 'src/lib.rs', lines 101:22-101:31
+    Source: 'src/lib.rs', lines 102:22-102:31
     Visibility: public -/
 def Reason.Insts.CoreCmpPartialEqReason.eq
   (self : Reason) (other : Reason) : Result Bool := do
@@ -320,14 +320,14 @@ def Reason.Insts.CoreCmpPartialEqReason.eq
   ok (self1 = other1)
 
 /-- Trait implementation: [policy_core::{impl core::cmp::PartialEq<policy_core::Reason> for policy_core::Reason}]
-    Source: 'src/lib.rs', lines 101:22-101:31 -/
+    Source: 'src/lib.rs', lines 102:22-102:31 -/
 @[reducible]
 def Reason.Insts.CoreCmpPartialEqReason : core.cmp.PartialEq Reason Reason := {
   eq := Reason.Insts.CoreCmpPartialEqReason.eq
 }
 
 /-- Trait implementation: [policy_core::{impl core::cmp::Eq for policy_core::Reason}]
-    Source: 'src/lib.rs', lines 101:33-101:35 -/
+    Source: 'src/lib.rs', lines 102:33-102:35 -/
 @[reducible]
 impl_def Reason.Insts.CoreCmpEq : core.cmp.Eq Reason := {
   partialEqInst := Reason.Insts.CoreCmpPartialEqReason
@@ -336,7 +336,7 @@ impl_def Reason.Insts.CoreCmpEq : core.cmp.Eq Reason := {
 }
 
 /-- [policy_core::{impl core::fmt::Debug for policy_core::Reason}::fmt]:
-    Source: 'src/lib.rs', lines 101:37-101:42
+    Source: 'src/lib.rs', lines 102:37-102:42
     Visibility: public -/
 def Reason.Insts.CoreFmtDebug.fmt
   (self : Reason) (f : core.fmt.Formatter) :
@@ -369,42 +369,42 @@ def Reason.Insts.CoreFmtDebug.fmt
     core.fmt.Formatter.write_str f (toStr "ToWhitelisted")
 
 /-- Trait implementation: [policy_core::{impl core::fmt::Debug for policy_core::Reason}]
-    Source: 'src/lib.rs', lines 101:37-101:42 -/
+    Source: 'src/lib.rs', lines 102:37-102:42 -/
 @[reducible]
 def Reason.Insts.CoreFmtDebug : core.fmt.Debug Reason := {
   fmt := Reason.Insts.CoreFmtDebug.fmt
 }
 
 /-- [policy_core::{impl core::clone::Clone for policy_core::Decision}::clone]:
-    Source: 'src/lib.rs', lines 124:9-124:14
+    Source: 'src/lib.rs', lines 126:9-126:14
     Visibility: public -/
 def Decision.Insts.CoreCloneClone.clone
   (self : Decision) : Result Decision := do
   ok self
 
 /-- Trait implementation: [policy_core::{impl core::clone::Clone for policy_core::Decision}]
-    Source: 'src/lib.rs', lines 124:9-124:14 -/
+    Source: 'src/lib.rs', lines 126:9-126:14 -/
 @[reducible]
 def Decision.Insts.CoreCloneClone : core.clone.Clone Decision := {
   clone := Decision.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [policy_core::{impl core::marker::Copy for policy_core::Decision}]
-    Source: 'src/lib.rs', lines 124:16-124:20 -/
+    Source: 'src/lib.rs', lines 126:16-126:20 -/
 @[reducible]
 def Decision.Insts.CoreMarkerCopy : core.marker.Copy Decision := {
   cloneInst := Decision.Insts.CoreCloneClone
 }
 
 /-- Trait implementation: [policy_core::{impl core::marker::StructuralPartialEq for policy_core::Decision}]
-    Source: 'src/lib.rs', lines 124:22-124:31 -/
+    Source: 'src/lib.rs', lines 126:22-126:31 -/
 @[reducible]
 def Decision.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq Decision := {
 }
 
 /-- [policy_core::{impl core::cmp::PartialEq<policy_core::Decision> for policy_core::Decision}::eq]:
-    Source: 'src/lib.rs', lines 124:22-124:31
+    Source: 'src/lib.rs', lines 126:22-126:31
     Visibility: public -/
 def Decision.Insts.CoreCmpPartialEqDecision.eq
   (self : Decision) (other : Decision) : Result Bool := do
@@ -413,31 +413,40 @@ def Decision.Insts.CoreCmpPartialEqDecision.eq
   if self1 = other1
   then
     match self with
-    | Decision.Sign __self_0 __self_1 =>
+    | Decision.Sign __self_0 __self_1 __self_2 __self_3 =>
       match other with
-      | Decision.Sign __arg1_0 __arg1_1 =>
+      | Decision.Sign __arg1_0 __arg1_1 __arg1_2 __arg1_3 =>
         let b ← lift (core.cmp.impls.PartialEqU32.eq __self_1 __arg1_1)
         if b
-        then lift (core.cmp.impls.PartialEqUsize.eq __self_0 __arg1_0)
+        then
+          let b1 ← lift (core.cmp.impls.PartialEqU32.eq __self_3 __arg1_3)
+          if b1
+          then
+            let b2 ←
+              lift (core.cmp.impls.PartialEqUsize.eq __self_0 __arg1_0)
+            if b2
+            then lift (core.cmp.impls.PartialEqUsize.eq __self_2 __arg1_2)
+            else ok false
+          else ok false
         else ok false
       | Decision.NeedsButton _ => fail panic
       | Decision.Refuse _ => fail panic
     | Decision.NeedsButton __self_0 =>
       match other with
-      | Decision.Sign _ _ => fail panic
+      | Decision.Sign _ _ _ _ => fail panic
       | Decision.NeedsButton __arg1_0 =>
         Reason.Insts.CoreCmpPartialEqReason.eq __self_0 __arg1_0
       | Decision.Refuse _ => fail panic
     | Decision.Refuse __self_0 =>
       match other with
-      | Decision.Sign _ _ => fail panic
+      | Decision.Sign _ _ _ _ => fail panic
       | Decision.NeedsButton _ => fail panic
       | Decision.Refuse __arg1_0 =>
         Reason.Insts.CoreCmpPartialEqReason.eq __self_0 __arg1_0
   else ok false
 
 /-- Trait implementation: [policy_core::{impl core::cmp::PartialEq<policy_core::Decision> for policy_core::Decision}]
-    Source: 'src/lib.rs', lines 124:22-124:31 -/
+    Source: 'src/lib.rs', lines 126:22-126:31 -/
 @[reducible]
 def Decision.Insts.CoreCmpPartialEqDecision : core.cmp.PartialEq Decision
   Decision := {
@@ -445,14 +454,14 @@ def Decision.Insts.CoreCmpPartialEqDecision : core.cmp.PartialEq Decision
 }
 
 /-- [policy_core::{impl core::cmp::Eq for policy_core::Decision}::assert_fields_are_eq]:
-    Source: 'src/lib.rs', lines 124:33-124:35
+    Source: 'src/lib.rs', lines 126:33-126:35
     Visibility: public -/
 def Decision.Insts.CoreCmpEq.assert_fields_are_eq
   (self : Decision) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [policy_core::{impl core::cmp::Eq for policy_core::Decision}]
-    Source: 'src/lib.rs', lines 124:33-124:35 -/
+    Source: 'src/lib.rs', lines 126:33-126:35 -/
 @[reducible]
 def Decision.Insts.CoreCmpEq : core.cmp.Eq Decision := {
   partialEqInst := Decision.Insts.CoreCmpPartialEqDecision
@@ -460,18 +469,21 @@ def Decision.Insts.CoreCmpEq : core.cmp.Eq Decision := {
 }
 
 /-- [policy_core::{impl core::fmt::Debug for policy_core::Decision}::fmt]:
-    Source: 'src/lib.rs', lines 124:37-124:42
+    Source: 'src/lib.rs', lines 126:37-126:42
     Visibility: public -/
 def Decision.Insts.CoreFmtDebug.fmt
   (self : Decision) (f : core.fmt.Formatter) :
   Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
   := do
   match self with
-  | Decision.Sign __self_0 __self_1 =>
+  | Decision.Sign __self_0 __self_1 __self_2 __self_3 =>
     let __self_01 := Dyn.mk _ core.fmt.DebugUsize __self_0
-    let __self_11 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU32) __self_1
-    core.fmt.Formatter.debug_struct_field2_finish f (toStr "Sign") (toStr
-      "asset") __self_01 (toStr "units") __self_11
+    let __self_11 := Dyn.mk _ core.fmt.DebugU32 __self_1
+    let __self_21 := Dyn.mk _ core.fmt.DebugUsize __self_2
+    let __self_31 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU32) __self_3
+    core.fmt.Formatter.debug_struct_field4_finish f (toStr "Sign") (toStr
+      "asset") __self_01 (toStr "units") __self_11 (toStr "fee_asset")
+      __self_21 (toStr "fee_units") __self_31
   | Decision.NeedsButton __self_0 =>
     let __self_01 :=
       Dyn.mk _ (core.fmt.DebugShared Reason.Insts.CoreFmtDebug) __self_0
@@ -483,14 +495,14 @@ def Decision.Insts.CoreFmtDebug.fmt
     core.fmt.Formatter.debug_tuple_field1_finish f (toStr "Refuse") __self_01
 
 /-- Trait implementation: [policy_core::{impl core::fmt::Debug for policy_core::Decision}]
-    Source: 'src/lib.rs', lines 124:37-124:42 -/
+    Source: 'src/lib.rs', lines 126:37-126:42 -/
 @[reducible]
 def Decision.Insts.CoreFmtDebug : core.fmt.Debug Decision := {
   fmt := Decision.Insts.CoreFmtDebug.fmt
 }
 
 /-- [policy_core::addr_eq]: loop body 0:
-    Source: 'src/lib.rs', lines 138:4-145:1 -/
+    Source: 'src/lib.rs', lines 141:4-148:1 -/
 @[rust_loop_body]
 def addr_eq_loop.body
   (a : Array Std.U8 20#usize) (b : Array Std.U8 20#usize) (i : Std.Usize) :
@@ -507,7 +519,7 @@ def addr_eq_loop.body
   else ok (done true)
 
 /-- [policy_core::addr_eq]: loop 0:
-    Source: 'src/lib.rs', lines 138:4-145:1 -/
+    Source: 'src/lib.rs', lines 141:4-148:1 -/
 @[rust_loop]
 def addr_eq_loop
   (a : Array Std.U8 20#usize) (b : Array Std.U8 20#usize) (i : Std.Usize) :
@@ -518,14 +530,14 @@ def addr_eq_loop
     i
 
 /-- [policy_core::addr_eq]:
-    Source: 'src/lib.rs', lines 136:0-145:1 -/
+    Source: 'src/lib.rs', lines 139:0-148:1 -/
 @[reducible]
 def addr_eq
   (a : Array Std.U8 20#usize) (b : Array Std.U8 20#usize) : Result Bool := do
   addr_eq_loop a b 0#usize
 
 /-- [policy_core::word_to_addr]: loop body 1:
-    Source: 'src/lib.rs', lines 158:4-161:5 -/
+    Source: 'src/lib.rs', lines 161:4-164:5 -/
 @[rust_loop_body]
 def word_to_addr_loop0_loop0.body
   (data : Slice Std.U8) (off : Std.Usize) (a : Array Std.U8 20#usize)
@@ -544,7 +556,7 @@ def word_to_addr_loop0_loop0.body
   else ok (done a)
 
 /-- [policy_core::word_to_addr]: loop 1:
-    Source: 'src/lib.rs', lines 158:4-161:5 -/
+    Source: 'src/lib.rs', lines 161:4-164:5 -/
 @[rust_loop]
 def word_to_addr_loop0_loop0
   (data : Slice Std.U8) (off : Std.Usize) (a : Array Std.U8 20#usize)
@@ -556,7 +568,7 @@ def word_to_addr_loop0_loop0
     (a, j)
 
 /-- [policy_core::word_to_addr]: loop body 0:
-    Source: 'src/lib.rs', lines 150:4-163:1 -/
+    Source: 'src/lib.rs', lines 153:4-166:1 -/
 @[rust_loop_body]
 def word_to_addr_loop0.body
   (data : Slice Std.U8) (off : Std.Usize) (i : Std.Usize) :
@@ -576,7 +588,7 @@ def word_to_addr_loop0.body
     ok (done (some a1))
 
 /-- [policy_core::word_to_addr]: loop 0:
-    Source: 'src/lib.rs', lines 150:4-163:1 -/
+    Source: 'src/lib.rs', lines 153:4-166:1 -/
 @[rust_loop]
 def word_to_addr_loop0
   (data : Slice Std.U8) (off : Std.Usize) (i : Std.Usize) :
@@ -587,7 +599,7 @@ def word_to_addr_loop0
     i
 
 /-- [policy_core::word_to_addr]:
-    Source: 'src/lib.rs', lines 148:0-163:1 -/
+    Source: 'src/lib.rs', lines 151:0-166:1 -/
 @[reducible]
 def word_to_addr
   (data : Slice Std.U8) (off : Std.Usize) :
@@ -596,7 +608,7 @@ def word_to_addr
   word_to_addr_loop0 data off 0#usize
 
 /-- [policy_core::word_to_u128]: loop body 1:
-    Source: 'src/lib.rs', lines 176:4-179:5 -/
+    Source: 'src/lib.rs', lines 179:4-182:5 -/
 @[rust_loop_body]
 def word_to_u128_loop0_loop0.body
   (data : Slice Std.U8) (off : Std.Usize) (v : Std.U128) (j : Std.Usize) :
@@ -614,7 +626,7 @@ def word_to_u128_loop0_loop0.body
   else ok (done v)
 
 /-- [policy_core::word_to_u128]: loop 1:
-    Source: 'src/lib.rs', lines 176:4-179:5 -/
+    Source: 'src/lib.rs', lines 179:4-182:5 -/
 @[rust_loop]
 def word_to_u128_loop0_loop0
   (data : Slice Std.U8) (off : Std.Usize) (v : Std.U128) (j : Std.Usize) :
@@ -625,7 +637,7 @@ def word_to_u128_loop0_loop0
     (v, j)
 
 /-- [policy_core::word_to_u128]: loop body 0:
-    Source: 'src/lib.rs', lines 168:4-181:1 -/
+    Source: 'src/lib.rs', lines 171:4-184:1 -/
 @[rust_loop_body]
 def word_to_u128_loop0.body
   (data : Slice Std.U8) (off : Std.Usize) (i : Std.Usize) :
@@ -644,7 +656,7 @@ def word_to_u128_loop0.body
     ok (done (some v))
 
 /-- [policy_core::word_to_u128]: loop 0:
-    Source: 'src/lib.rs', lines 168:4-181:1 -/
+    Source: 'src/lib.rs', lines 171:4-184:1 -/
 @[rust_loop]
 def word_to_u128_loop0
   (data : Slice Std.U8) (off : Std.Usize) (i : Std.Usize) :
@@ -655,14 +667,14 @@ def word_to_u128_loop0
     i
 
 /-- [policy_core::word_to_u128]:
-    Source: 'src/lib.rs', lines 166:0-181:1 -/
+    Source: 'src/lib.rs', lines 169:0-184:1 -/
 @[reducible]
 def word_to_u128
   (data : Slice Std.U8) (off : Std.Usize) : Result (Option Std.U128) := do
   word_to_u128_loop0 data off 0#usize
 
 /-- [policy_core::find_fn]: loop body 0:
-    Source: 'src/lib.rs', lines 1:0-193:1 -/
+    Source: 'src/lib.rs', lines 1:0-196:1 -/
 @[rust_loop_body]
 def find_fn_loop.body
   (data : Slice Std.U8) (f : Std.Usize) :
@@ -698,7 +710,7 @@ def find_fn_loop.body
   else ok (done none)
 
 /-- [policy_core::find_fn]: loop 0:
-    Source: 'src/lib.rs', lines 1:0-193:1 -/
+    Source: 'src/lib.rs', lines 1:0-196:1 -/
 @[rust_loop]
 def find_fn_loop
   (data : Slice Std.U8) (f : Std.Usize) : Result (Option Std.Usize) := do
@@ -707,13 +719,13 @@ def find_fn_loop
     f
 
 /-- [policy_core::find_fn]:
-    Source: 'src/lib.rs', lines 183:0-193:1 -/
+    Source: 'src/lib.rs', lines 186:0-196:1 -/
 @[reducible]
 def find_fn (data : Slice Std.U8) : Result (Option Std.Usize) := do
   find_fn_loop data 0#usize
 
 /-- [policy_core::classify]:
-    Source: 'src/lib.rs', lines 197:0-228:1
+    Source: 'src/lib.rs', lines 200:0-231:1
     Visibility: public -/
 def classify
   («to» : Option (Array Std.U8 20#usize)) (value : Std.U128)
@@ -759,7 +771,7 @@ def classify
                 | some n => ok (Class.Call f t a n)
 
 /-- [policy_core::charge]:
-    Source: 'src/lib.rs', lines 235:0-252:1
+    Source: 'src/lib.rs', lines 238:0-255:1
     Visibility: public -/
 def charge
   (amount : Std.U128) (unit : Std.U128) : Result (Option Std.U32) := do
@@ -787,7 +799,7 @@ def charge
              ok (some i2)
 
 /-- [policy_core::token_eq]:
-    Source: 'src/lib.rs', lines 254:0-265:1 -/
+    Source: 'src/lib.rs', lines 257:0-268:1 -/
 def token_eq
   (a : Option (Array Std.U8 20#usize)) (b : Option (Array Std.U8 20#usize)) :
   Result Bool
@@ -801,7 +813,7 @@ def token_eq
               | some y => addr_eq x y
 
 /-- [policy_core::find_asset]: loop body 0:
-    Source: 'src/lib.rs', lines 1:0-276:1 -/
+    Source: 'src/lib.rs', lines 1:0-279:1 -/
 @[rust_loop_body]
 def find_asset_loop.body
   (cfg : Config) (token : Option (Array Std.U8 20#usize)) (i : Std.Usize) :
@@ -821,7 +833,7 @@ def find_asset_loop.body
   else ok (done none)
 
 /-- [policy_core::find_asset]: loop 0:
-    Source: 'src/lib.rs', lines 1:0-276:1 -/
+    Source: 'src/lib.rs', lines 1:0-279:1 -/
 @[rust_loop]
 def find_asset_loop
   (cfg : Config) (token : Option (Array Std.U8 20#usize)) (i : Std.Usize) :
@@ -832,7 +844,7 @@ def find_asset_loop
     i
 
 /-- [policy_core::find_asset]:
-    Source: 'src/lib.rs', lines 267:0-276:1 -/
+    Source: 'src/lib.rs', lines 270:0-279:1 -/
 @[reducible]
 def find_asset
   (cfg : Config) (token : Option (Array Std.U8 20#usize)) :
@@ -840,8 +852,23 @@ def find_asset
   := do
   find_asset_loop cfg token 0#usize
 
+/-- [policy_core::fits]:
+    Source: 'src/lib.rs', lines 282:0-290:1 -/
+def fits
+  (spent : Std.U32) (a : Std.U32) (b : Std.U32) (budget : Std.U32) :
+  Result Bool
+  := do
+  let o ← lift (U32.checked_add spent a)
+  match o with
+  | none => ok false
+  | some t =>
+    let o1 ← lift (U32.checked_add t b)
+    match o1 with
+    | none => ok false
+    | some t1 => ok (t1 <= budget)
+
 /-- [policy_core::contains]: loop body 0:
-    Source: 'src/lib.rs', lines 1:0-287:1 -/
+    Source: 'src/lib.rs', lines 1:0-301:1 -/
 @[rust_loop_body]
 def contains_loop.body
   (list : Array (Array Std.U8 20#usize) 8#usize) (n : Std.Usize)
@@ -862,7 +889,7 @@ def contains_loop.body
   else ok (done false)
 
 /-- [policy_core::contains]: loop 0:
-    Source: 'src/lib.rs', lines 1:0-287:1 -/
+    Source: 'src/lib.rs', lines 1:0-301:1 -/
 @[rust_loop]
 def contains_loop
   (list : Array (Array Std.U8 20#usize) 8#usize) (n : Std.Usize)
@@ -874,7 +901,7 @@ def contains_loop
     i
 
 /-- [policy_core::contains]:
-    Source: 'src/lib.rs', lines 278:0-287:1 -/
+    Source: 'src/lib.rs', lines 292:0-301:1 -/
 @[reducible]
 def contains
   (list : Array (Array Std.U8 20#usize) 8#usize) (n : Std.Usize)
@@ -884,18 +911,62 @@ def contains
   contains_loop list n a 0#usize
 
 /-- [policy_core::soft]:
-    Source: 'src/lib.rs', lines 294:0-300:1 -/
+    Source: 'src/lib.rs', lines 308:0-314:1 -/
 def soft (cfg : Config) (r : Reason) : Result Decision := do
   if cfg.button_enabled
   then ok (Decision.NeedsButton r)
   else ok (Decision.Refuse r)
 
+/-- [policy_core::charge_payment]:
+    Source: 'src/lib.rs', lines 424:0-450:1 -/
+def charge_payment
+  (cfg : Config) (spent : Spent) (asset : Std.Usize) (amount : Std.U128)
+  (fee : Std.U128) :
+  Result Decision
+  := do
+  if fee > cfg.max_fee
+  then soft cfg Reason.FeeTooHigh
+  else
+    let ar ← Array.index_usize cfg.assets asset
+    let o ← charge amount ar.unit
+    match o with
+    | none => ok (Decision.Refuse Reason.Oversized)
+    | some u =>
+      let units ← if u = 0#u32
+                    then ok 1#u32
+                    else ok u
+      let o1 ← find_asset cfg none
+      match o1 with
+      | none => soft cfg Reason.FeeTooHigh
+      | some e =>
+        let ar1 ← Array.index_usize cfg.assets e
+        let o2 ← charge fee ar1.unit
+        match o2 with
+        | none => soft cfg Reason.BudgetExhausted
+        | some u1 =>
+          let i ← Array.index_usize spent.units asset
+          let u2 ← if asset = e
+                     then ok u1
+                     else ok 0#u32
+          let asset_ok ← fits i units u2 ar.budget_units
+          let i1 ← Array.index_usize spent.units e
+          let units1 ← if asset = e
+                         then ok units
+                         else ok 0#u32
+          let eth_ok ← fits i1 u1 units1 ar1.budget_units
+          if asset_ok
+          then
+            if eth_ok
+            then ok (Decision.Sign asset units e u1)
+            else soft cfg Reason.BudgetExhausted
+          else soft cfg Reason.BudgetExhausted
+
 /-- [policy_core::payment]:
-    Source: 'src/lib.rs', lines 359:0-424:1 -/
+    Source: 'src/lib.rs', lines 372:0-419:1 -/
 def payment
   (cfg : Config) (whitelisted : Option (Array Std.U8 20#usize)) (spent : Spent)
   (token : Option (Array Std.U8 20#usize)) (dest : Array Std.U8 20#usize)
-  (amount : Std.U128) (kind : FnKind) (fee_ok : Bool) :
+  (amount : Std.U128) (kind : FnKind) (fee : Std.U128) :
   Result Decision
   := do
   let o ← find_asset cfg token
@@ -916,45 +987,17 @@ def payment
           else ok false
       if to_whitelisted
       then
-        if fee_ok
-        then soft cfg Reason.ToWhitelisted
-        else ok (Decision.Refuse Reason.FeeTooHigh)
+        if fee > cfg.max_fee
+        then ok (Decision.Refuse Reason.FeeTooHigh)
+        else soft cfg Reason.ToWhitelisted
       else ok (Decision.Refuse Reason.AboveButtonCap)
     else
       let b ← FnKind.Insts.CoreCmpPartialEqFnKind.eq kind FnKind.Grant
-      if b
-      then
-        if amount = 0#u128
-        then
-          if fee_ok
-          then ok (Decision.Sign a 0#u32)
-          else soft cfg Reason.FeeTooHigh
-        else
-          let listed ←
-            match kind with
-            | FnKind.Pay => contains cfg.recipients cfg.n_recipients dest
-            | FnKind.Grant => contains cfg.spenders cfg.n_spenders dest
-          if listed
-          then
-            if amount > rule.per_tx_cap
-            then soft cfg Reason.AboveTxCap
-            else
-              let o1 ← charge amount rule.unit
-              match o1 with
-              | none => ok (Decision.Refuse Reason.Oversized)
-              | some u =>
-                let i ← Array.index_usize spent.units a
-                let o2 ← lift (U32.checked_add i u)
-                match o2 with
-                | none => soft cfg Reason.BudgetExhausted
-                | some t =>
-                  if t > rule.budget_units
-                  then soft cfg Reason.BudgetExhausted
-                  else
-                    if fee_ok
-                    then ok (Decision.Sign a u)
-                    else soft cfg Reason.FeeTooHigh
-          else soft cfg Reason.RecipientNotAllowed
+      let revoke ← if b
+                     then ok (amount = 0#u128)
+                     else ok false
+      if revoke
+      then charge_payment cfg spent a amount fee
       else
         let listed ←
           match kind with
@@ -964,26 +1007,11 @@ def payment
         then
           if amount > rule.per_tx_cap
           then soft cfg Reason.AboveTxCap
-          else
-            let o1 ← charge amount rule.unit
-            match o1 with
-            | none => ok (Decision.Refuse Reason.Oversized)
-            | some u =>
-              let i ← Array.index_usize spent.units a
-              let o2 ← lift (U32.checked_add i u)
-              match o2 with
-              | none => soft cfg Reason.BudgetExhausted
-              | some t =>
-                if t > rule.budget_units
-                then soft cfg Reason.BudgetExhausted
-                else
-                  if fee_ok
-                  then ok (Decision.Sign a u)
-                  else soft cfg Reason.FeeTooHigh
+          else charge_payment cfg spent a amount fee
         else soft cfg Reason.RecipientNotAllowed
 
 /-- [policy_core::decide_tx]:
-    Source: 'src/lib.rs', lines 327:0-357:1 -/
+    Source: 'src/lib.rs', lines 341:0-370:1 -/
 def decide_tx
   (cfg : Config) (whitelisted : Option (Array Std.U8 20#usize)) (spent : Spent)
   (chain_id : Std.U64) («to» : Option (Array Std.U8 20#usize))
@@ -1002,12 +1030,10 @@ def decide_tx
       let c ← classify «to» value data
       match c with
       | Class.Eth to1 amount =>
-        payment cfg whitelisted spent none to1 amount FnKind.Pay (f <=
-          cfg.max_fee)
+        payment cfg whitelisted spent none to1 amount FnKind.Pay f
       | Class.Call func token dest amount =>
         let fr ← Array.index_usize FUNCTIONS func
-        payment cfg whitelisted spent (some token) dest amount fr.kind (f <=
-          cfg.max_fee)
+        payment cfg whitelisted spent (some token) dest amount fr.kind f
       | Class.Unknown => ok (Decision.Refuse Reason.UnknownCall)
       | Class.Creation => ok (Decision.Refuse Reason.Creation)
       | Class.Malformed => ok (Decision.Refuse Reason.Malformed)
@@ -1015,7 +1041,7 @@ def decide_tx
       | Class.Oversized => ok (Decision.Refuse Reason.Oversized)
 
 /-- [policy_core::decide]:
-    Source: 'src/lib.rs', lines 305:0-325:1
+    Source: 'src/lib.rs', lines 319:0-339:1
     Visibility: public -/
 def decide
   (cfg : Config) (whitelisted : Option (Array Std.U8 20#usize)) (spent : Spent)
