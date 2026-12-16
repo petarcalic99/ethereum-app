@@ -31,6 +31,69 @@ Run with `./run.sh <file>.sby <task>`, for example `./run.sh rrc_key.sby bmc`.
 
 All covers are reached: a counter load (step 25), a counter write (41), a normal write (44), the boot loader reading (16), a refused key read (7), a refused key write (10), an allowed key write (12), a read of a trusted key slot (27), a trust bit set in secure mode (3), an alarm resetting the chip (10), a refused crypto memory read (2), a stuck noise source caught (6), two errors counted for software (9), the core held in reset by the watchdog (7) and a broken mesh line raising the alarm (4).
 
+## Findings
+
+Each finding is a place where the chip's code does not do what a property asks. Each comes with a concrete failing trace from the solver, or a proof that the flaw is always there.
+
+### F1. Key slots can be read as code (H4)
+
+- **Property:** a protected key slot can only be used while its key is proven trusted.
+- **Finding:** the check is applied only to data reads and writes. When a CPU fetches *instructions* from a key slot, nothing is checked and the slot's contents are returned (`rrc.sv:717`).
+- **What it breaks:** H4 for instruction fetches. The key-slot protection has a side door.
+- **In practice:** whether software can actually use this depends on the CPUs' own memory protection, which is outside these checks. If code can jump to a key-slot address, the key bytes go into the CPU as "instructions"; they could then leak, for example through the error report of an invalid instruction. The signer's firmware should make sure no CPU can execute from the key-slot area.
+
+### F2. Trust survives leaving secure mode (H5)
+
+- **Property:** when the crypto engine leaves secure mode, every key it had proven trusted is forgotten.
+- **Finding:** the trust bits are only cleared by a full chip reset (`sce.sv:298`), not by the reset that runs when secure mode ends (`sce_sec.sv:83`). In the trace, a key is proven trusted in secure mode, the engine drops back to normal mode, and the key is still trusted.
+- **What it breaks:** H5, and through it the guarantee H4 gives: key slots linked to that key stay unlocked outside secure mode.
+- **In practice:** code running in normal mode can keep using keys that were only meant to be used inside secure mode, until the next chip reset. If normal-mode software is compromised, it can use the signing key. Firmware should reset the chip (or clear trust another way) when leaving secure mode.
+
+### F3. Masking one voltage sensor turns all of them off (H6)
+
+- **Property:** each voltage sensor can reset the chip on an alarm, and masking one sensor leaves the others working.
+- **Finding:** the reset is built as "if any mask bit is set, no reset at all" (`sensorc.sv`). The 8 mask bits are tested as one switch, not one per sensor.
+- **What it breaks:** the second half of H6. The first half is fine: with no mask bit set, an alarm always resets the chip (proven for all time).
+- **In practice:** voltage sensors catch glitching attacks, where an attacker briefly drops the supply to make the chip skip a check, such as the signer's policy check. If software masks one noisy sensor, the chip silently stops resetting on *any* voltage alarm. Firmware must never set a mask bit.
+
+### F4. The crypto engine's access-error flag can never rise (H7)
+
+- **Property:** every memory access the crypto engine's check refuses raises an error flag that software can see.
+- **Finding:** the flag is computed from the request *after* the refused part has already been removed (`scedma_ac.sv:60`), so it is always 0. This is proven for all time.
+- **What it breaks:** H7's reporting half. The protection itself works: a refused read is blocked and returns zeros (also proven for all time).
+- **In practice:** no data leaks, but software is never told that the crypto engine tried to touch memory it should not. A misconfigured or attacked crypto program goes unnoticed. Firmware cannot rely on this flag for detection.
+
+### F5. A counter update can write a stale value with other clock settings (H2a)
+
+- **Property:** a counter update writes the value it just read, plus one, to the same counter.
+- **Finding:** if the memory clock is made faster than the default, or the bus clock comes too rarely, the controller can miss the memory's "ready" signal and write a value from an earlier read (traces at steps 18 and 113).
+- **What it breaks:** H2a, and with it H1: a counter could repeat or go back to an older value.
+- **In practice:** the signer's spending budget and config version live in these counters, so a counter going back would allow replaying an old budget. Xous never changes these clock settings, so the signer is safe today; firmware must keep the defaults.
+
+### F6. The memory controller trusts the bus to send only valid addresses (H1)
+
+- **Property:** only a counter update can change a counter.
+- **Finding:** the controller picks the memory row from some address bits and decides "is this a counter?" from others. An address outside the memory's window can therefore write a counter row while being treated as a normal write. The solver found this at step 10.
+- **What it breaks:** H1, but only for addresses the real bus never sends (the memory window is 4 MB, and the bus decoder routes only that window here). With the bus window assumed, H1 holds again.
+- **In practice:** not reachable on the chip as built. It is a missing safety net: if the bus decoder were ever changed or faulted, counters would lose their protection.
+
+### Smaller notes
+
+- **The watchdog resets only the CPU core (H10).** The rest of the chip, including the memory controller, keeps running. Enough for a hung signer, but not a full chip reset.
+- **The tamper mesh only raises an interrupt (H11).** Unlike the voltage sensors, a cut mesh does not reset the chip; software has to react. In an `MPW` build the mesh is left out entirely (`secsub.sv:50`).
+- **The TRNG error is a count, not a sticky flag (H9).** Software sees how many errors happened since the last restart; an error in the exact cycle of a restart is not counted.
+- **The always-trusted key is 255, not 127.** The wiki says 127; the chip has 256 trust bits with the top one fixed on.
+- **A second hardware counter event during an update changes the address in use** (`rrc.sv:542`). The signer does not use these events.
+
+## Gaps and assumptions
+
+- **Not proven for all time:** H1–H4 are checked up to 64 steps (H1/H2a: no failure in 378 PDR steps either). A failure needing a longer history is unlikely but not ruled out.
+- **Closed blocks are stubbed:** the memory, its buffer, the key-slot rule table, the TRNG's analog parts and the bus bridge are closed, so their outputs are free. We trust the memory to return what it stores.
+- **Operating assumptions:** normal user mode, the default memory clock settings (see F5), only in-window bus addresses (see F6), counter events off.
+- **Smaller models:** H11 runs on a 4 × 8 copy of the 64 × 32 mesh, because the full size crashes the tools. H5, H7 and H10 check one module on its own; the wires around H10 were checked by reading the code.
+- **Not rerun:** the extra counter scenarios (events on, core resets at any time, short "ready") predate the bus-data fix to the setup.
+- **Could improve:** full-length proofs for H1–H4, the full-size mesh, and checking the CPU's memory protection to close F1.
+
 ## The rules
 
 - Files: `props/rrc_counter_props.sv` (H1, H2a), `props/rrc_boot_props` in the same file (H2b), and `props/rrc_env.sv` (the assumptions). They are attached to the chip code with `bind`, so the chip code is not edited.
@@ -45,29 +108,3 @@ All covers are reached: a counter load (step 25), a counter write (41), a normal
 - H9 (`props/trng_props.sv`, `trng.sby`): bound into `trng.sv` itself. Its analog entropy cells, random core and DMA channel are stubbed (`env/stubs_trng.sv`), so the health-test error is a free input. Ghost registers remember that an error rose and that the overflow flag fired since the last restart.
 - H10 (`props/resetgen_props.sv`, `resetgen.sby`): the real `resetgen` from `sysctrl.sv`, built as the core reset generator is (5 inputs, 2048-cycle hold), with the watchdog on input 3. PDR could not get through the 2048-cycle counter, so the proof is by k-induction with two helper facts, which are checked too. The wiring around it is read from the code: `wdg_intf.wdgrst` is registered as `wdtresetn` (`soc_top.sv:519`) and feeds input 3 of the core reset generator (`sysctrl.sv:803`).
 - H11 (`props/mesh_props.sv`, `mesh.sby`): bound into `mesh`. The mesh wires are a closed hard macro, so the script disconnects their model and every tap point reads a free value, as a cut or bridged wire would. Software has set the drive pattern and per-line checking before the check starts and leaves them alone. The chip's mesh is 64 lines × 32 taps; freeing all 2048 taps crashes yosys's SMT2 export, so the check runs on a 4 × 8 instance of the same module, whose lines are all built by one loop.
-
-## Assumptions
-
-- The RRAM memory itself, its SRAM buffer, the slot-rule lookup memory and the AXI bus bridge are closed, so they are replaced by stubs whose outputs are free. The memory is modelled only loosely: it answers "ready" only after a read and holds it for at least 2 RRAM clocks.
-- The chip is in normal user mode (no test or self-test modes), and starts in the idle state left after boot.
-- Clock settings as Xous uses them: the RRAM clock divider stays at its default (7), and the bus clock enable comes on at least once every 4 controller clocks.
-- Hardware counter events are off, and the core reset stays released after start-up. Both are also checked turned on, to 64 steps, and pass (those scenario runs, like `shortready`, predate the bus write-data fix and were not rerun).
-- The system bus sends the controller only addresses in its own window, `0x6000_0000`–`0x607F_FFFF` (the bus map in `daric_cfg_pkg.sv`).
-
-## Gaps and findings
-
-- **Fixed harness bug (H3):** the bus write data is declared `bit`, so the empty bridge stub held it at 0 and no write command could ever be sent; the covers showed it. The stub now drives it freely, and H1/H2 were rerun with the fix.
-- **Note: the controller trusts the bus decoder for the top address bits.** Once write commands could carry data, H1 failed at step 10: a write command to `0x20BD_A400` lands on a counter row, because the row comes from address bits 21:10 while the "this is a counter" test looks at bits 23:16. The real bus never sends such an address (the RRAM window is 4 MB), so the checks now assume the bus window and H1/H2 pass again. It is a defence-in-depth gap, not a reachable bug.
-- **Finding: key-slot rules ignore instruction fetches (H4).** `rrc.sv:717` applies every key-slot rule only to data accesses (`data_op`), and the code-region checks stop below `0x603D_A000`. So an instruction fetch from a key slot is never refused: the counterexample reads a slot with an owner and an untrusted key at step 25. Whether software can use it depends on the CPUs' own memory protection forbidding execution from `0x603F_xxxx`, which these checks don't cover.
-- **Finding: trust outlives secure mode (H5).** The trust bits are reset only by the chip reset (`sce.sv:298`), not by the reset `sce_sec` raises when secure mode ends (`sce_sec.sv:83`). In the counterexample key 1 is proven in secure mode, the engine drops to normal mode, and the bit is still set: key slots linked to key 1 stay usable outside secure mode.
-- **Finding: one masked sensor disables the whole tamper reset (H6).** `sensorc.sv` builds the reset as `cr_vdmask1 ? '1 : ~vdflag`, testing the 8-bit mask as one condition, so any mask bit set turns off the reset for every sensor. Software that masks one noisy sensor silently loses voltage-tamper reset on all of them.
-- **Finding: the crypto memory-access error flag is dead logic (H7).** `scedma_ac.sv:60` computes the error from the request after it has already been masked (`chnloutreq.segrd & ~chnlac`, where `chnloutreq.segrd = segrd & chnlac`), so the flag can never rise; this is proven for all time. Refused accesses are still blocked and return zeros (also proven); software just never learns of them.
-- **Note: the TRNG error is a count, not a sticky flag (H9).** Software sees the number of errors since the last restart (status bits 27:16), and an overflow flag after 4095 of them. An error that rises in the same cycle software restarts the TRNG is not counted. These checks don't cover whether the TRNG stops handing out random data after an error.
-- **Note: the watchdog resets the core, not the whole chip (H10).** It feeds the core reset generator only; the system reset (and the RRAM controller's sysresetn-clocked state) is untouched.
-- **Note: the tamper mesh only raises an interrupt (H11).** The mesh alarm goes to `irq8` (`secsub.sv:100`); unlike the voltage sensors it does not reset the chip, so the response is up to software. In an `MPW` build the mesh is left out and its interrupt tied to 0 (`secsub.sv:50`).
-- **Note: the always-trusted key is 255, not 127.** `sce_ts` ties its top bit to 1, and the chip builds it with 256 bits, so key id 255 is always trusted; the wiki says 127.
-- **No proof for all time for H1–H4.** (H2b, H6, H7b, H8, H9, H10 and H11 are proven for all time.) H1 and H2a have no failure in 378 PDR steps; H3 and H4 were checked to 64 steps. Failures that need a longer history are not ruled out. The controller goes back to idle after each update, so this seems unlikely, but it isn't proven.
-- **"Old value" means what the memory returned.** The rules trust the closed memory to hand back the value it really stores.
-- **A counter at its 256-bit maximum wraps to 0.** Not flagged; it would take 2^256 updates.
-- **Finding: H2a depends on clock settings.** With a faster RRAM clock divider (`fastclock`, fails at step 18) or a bus clock enable that comes on too rarely (`slowbus`, fails at step 113), the controller can miss the memory's "ready" and write a value from an earlier read. Xous never changes the divider, so the signer is in the safe range.
-- **Note:** a second hardware counter event during an update rewrites the address in use (`rrc.sv:542`). It matters only if event-driven counter updates are used; the signer doesn't use them.
