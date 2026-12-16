@@ -35,12 +35,15 @@ All covers are reached: a counter load (step 25), a counter write (41), a normal
 
 Each finding is a place where the chip's code does not do what a property asks. Each comes with a concrete failing trace from the solver, or a proof that the flaw is always there.
 
-### F1. Key slots can be read as code (H4)
+### F1. Key and data slots can be read as code (H4)
 
 - **Property:** a protected key slot can only be used while its key is proven trusted.
-- **Finding:** the check is applied only to data reads and writes. When a CPU fetches *instructions* from a key slot, nothing is checked and the slot's contents are returned (`rrc.sv:717`).
-- **What it breaks:** H4 for instruction fetches. The key-slot protection has a side door.
-- **In practice:** whether software can actually use this depends on the CPUs' own memory protection, which is outside these checks. If code can jump to a key-slot address, the key bytes go into the CPU as "instructions"; they could then leak, for example through the error report of an invalid instruction. The signer's firmware should make sure no CPU can execute from the key-slot area.
+- **Finding:** the slot rules are applied only to data reads and writes. When a CPU fetches *instructions* from a slot, nothing is checked and the slot's contents are returned (`rrc.sv:717`). The same holds for the data slots at `0x603E_xxxx` (`rrc.sv:726`), where the keystore keeps the signer's seed.
+- **What it breaks:** H4 for instruction fetches. The slot protection has a side door.
+- **Is it reachable? Yes, checked by reading the code:**
+  - *Chip:* the VexRiscv marks every instruction fetch as "not a data access" (`VexRiscv_CramSoC.v:7508`), and its fetch port is wired to the memory controller through the bus matrix (`bmxcore.sv:293`).
+  - *Xous:* the whole RRAM, slots included, is listed as memory any program may map (`bao1x_peri.svd`, region `RERAM`), and the kernel's map call passes the "executable" flag through without checking it (`kernel/src/arch/riscv/mem.rs:86`).
+- **In practice:** the chip's per-slot rules do not protect the signer's seed from another program running on the same device; only Xous could, and today it does not. The fix belongs in Xous: refuse executable mappings of the slot area (`0x603D_A000` and up).
 
 ### F2. Trust survives leaving secure mode (H5)
 
@@ -92,7 +95,7 @@ Each finding is a place where the chip's code does not do what a property asks. 
 - **Operating assumptions:** normal user mode, the default memory clock settings (see F5), only in-window bus addresses (see F6), counter events off.
 - **Smaller models:** H11 runs on a 4 × 8 copy of the 64 × 32 mesh, because the full size crashes the tools. H5, H7 and H10 check one module on its own; the wires around H10 were checked by reading the code.
 - **Not rerun:** the extra counter scenarios (events on, core resets at any time, short "ready") predate the bus-data fix to the setup.
-- **Could improve:** full-length proofs for H1–H4, the full-size mesh, and checking the CPU's memory protection to close F1.
+- **Could improve:** full-length proofs for H1–H4, the full-size mesh, and a fix in Xous for F1.
 
 ## The rules
 
