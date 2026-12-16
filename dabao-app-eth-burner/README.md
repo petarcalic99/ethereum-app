@@ -54,8 +54,8 @@ VID 0x1d50 / PID 0x6197. `ETH_BURNER_PORT` changes the emulator's TCP port (defa
 
 ## Hardware tests
 
-So far the burner has only run in the emulator. The checks to run on a real board are in xous-core's
-[apps-dabao/HARDWARE-TESTS.md](../../xous-core/apps-dabao/HARDWARE-TESTS.md).
+The checks on a real board and their results are in [HARDWARE-TESTS.md](HARDWARE-TESTS.md). On a dabao the
+button goes between PB4 and GND (header pins 34 and 33).
 
 ## Layout
 
