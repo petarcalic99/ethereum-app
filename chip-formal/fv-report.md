@@ -78,17 +78,7 @@ Each finding is a place where the chip's code does not do what a property asks. 
 - **Severity:** low. The memory is still protected; only the alarm is missing.
 - **Fix:** firmware doesn't rely on this flag and checks the crypto engine's memory rules itself before starting a job. In a future chip, compute the flag from the request *before* the refused part is removed (`segrd & ~chnlac`).
 
-### F5. A counter update can write a stale value with other clock settings (H2a)
-
-- **Context:** The one-way counters live in the chip's memory. An update reads the value, adds one and writes it back. The memory runs on its own slower clock, so the controller has to catch the memory's "ready" signal to know the read has finished.
-- **Property:** a counter update writes the value it just read, plus one, to the same counter.
-- **Finding:** if the memory clock is made faster than the default, or the bus clock comes too rarely, the controller can miss the memory's "ready" signal and write a value from an earlier read (traces at steps 18 and 113).
-- **What it breaks:** H2a, and with it H1: a counter could repeat or go back to an older value.
-- **In practice:** the signer's spending budget and config version live in these counters, so a counter going back would allow replaying an old budget. Xous never changes these clock settings, so the signer is safe today.
-- **Severity:** low today. Changing the settings needs a firmware bug or attacker code on the device, and such code could already read the seed through the keystore (see F1). If it did happen, a counter going back would be serious for the budget.
-- **Fix:** firmware never changes the memory clock divider or the bus clock settings, ideally with a check at boot that they are still the defaults. In a future chip, make the controller hold the memory's "ready" until it has been seen, so no clock setting can make it miss it.
-
-### F6. The memory controller trusts the bus to send only valid addresses (H1)
+### F5. The memory controller trusts the bus to send only valid addresses (H1)
 
 - **Context:** Every memory access comes with an address. The controller uses it both to pick the memory row and to decide whether that row is a counter, which only a counter update may change.
 - **Property:** only a counter update can change a counter.
@@ -100,6 +90,7 @@ Each finding is a place where the chip's code does not do what a property asks. 
 
 ### Smaller notes
 
+- **Counters are only correct at the default memory clock settings (H2a).** With a faster memory clock divider (fails at step 18) or a bus clock enable that comes too rarely (step 113), the controller can miss the memory's "ready" signal and write a value from an earlier read, so a counter could go back. Xous never changes these settings; firmware should keep the defaults and ideally check them at boot. Not a security finding: code able to change them could already read the seed through the keystore.
 - **The watchdog resets only the CPU core (H10).** The rest of the chip, including the memory controller, keeps running. Enough for a hung signer, but not a full chip reset.
 - **The tamper mesh only raises an interrupt (H11).** Unlike the voltage sensors, a cut mesh does not reset the chip; software has to react. In an `MPW` build the mesh is left out entirely (`secsub.sv:50`).
 - **The TRNG error is a count, not a sticky flag (H9).** Software sees how many errors happened since the last restart; an error in the exact cycle of a restart is not counted.
@@ -110,7 +101,7 @@ Each finding is a place where the chip's code does not do what a property asks. 
 
 - **Not proven for all time:** H1–H4 are checked up to 64 steps (H1/H2a: no failure in 378 PDR steps either). A failure needing a longer history is unlikely but not ruled out.
 - **Closed blocks are stubbed:** the memory, its buffer, the key-slot rule table, the TRNG's analog parts and the bus bridge are closed, so their outputs are free. We trust the memory to return what it stores.
-- **Operating assumptions:** normal user mode, the default memory clock settings (see F5), only in-window bus addresses (see F6), counter events off.
+- **Operating assumptions:** normal user mode, the default memory clock settings (see the notes), only in-window bus addresses (see F5), counter events off.
 - **Smaller models:** H11 runs on a 4 × 8 copy of the 64 × 32 mesh, because the full size crashes the tools. H5, H7 and H10 check one module on its own; the wires around H10 were checked by reading the code.
 - **Not rerun:** the extra counter scenarios (events on, core resets at any time, short "ready") predate the bus-data fix to the setup.
 - **Could improve:** full-length proofs for H1–H4, the full-size mesh, and a fix in Xous for F1.
