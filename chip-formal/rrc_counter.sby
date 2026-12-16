@@ -1,6 +1,5 @@
 # H1 and H2 on the RRAM controller (rrc.sv). Tasks and results (baochip-1x 750f0e8):
 #   bmc        - bounded check from reset                          PASS, 64 steps (rerun with free bus write data and the bus window)
-# The other results below predate that fix and were not rerun.
 #   prove      - unbounded proof by k-induction                    UNKNOWN (induction step needs helper facts)
 #   pdr        - unbounded proof by IC3/PDR                        no failure through 378 frames, did not converge
 #   cover      - reach the covers, so the checks are not vacuous   all reached (steps 25, 41, 44)

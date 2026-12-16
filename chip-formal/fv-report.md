@@ -16,7 +16,7 @@ Run with `./run.sh <file>.sby <task>`, for example `./run.sh rrc_key.sby bmc`.
 
 | | Property | Result |
 |---|---|---|
-| **H1** | Counters only go up: outside the wipe, only a counter update loads or writes a counter row, and the value it loads is the value read back + 1. | Holds for every input up to 64 steps; no failure in 378 PDR steps (run before the bus-data fix), but no proof for all time |
+| **H1** | Counters only go up: outside the wipe, only a counter update loads or writes a counter row, and the value it loads is the value read back + 1. | Holds for every input up to 64 steps; no failure in 378 PDR steps, but no proof for all time |
 | **H2a** | An update stays on its own counter: an update reads before it loads or writes, and loads and writes the same row it read. | Same as H1 |
 | **H2b** | The boot loader and the normal bus never drive the memory at the same time. | **Proven for all time** |
 | **H3** | A refused key-slot access does nothing: a refused read hands the bus zeros, and a refused write never reaches the memory. | Holds for every input up to 64 steps (`rrc_key.sby`) |
@@ -99,12 +99,12 @@ Each finding is a place where the chip's code does not do what a property asks. 
 
 ## Gaps and assumptions
 
-- **Not proven for all time:** H1–H4 are checked up to 64 steps (H1/H2a: no failure in 378 PDR steps either, before the bus-data fix). A failure needing a longer history is unlikely but not ruled out.
+- **Not proven for all time:** H1–H4 are checked up to 64 steps (H1/H2a: no failure in 378 PDR steps either). A failure needing a longer history is unlikely but not ruled out.
 - **Closed blocks are stubbed:** the memory, its buffer, the key-slot rule table, the TRNG's analog parts and the bus bridge are closed, so their outputs are free. We trust the memory to return what it stores.
 - **Operating assumptions:** normal user mode, the default memory clock settings (see the notes), only in-window bus addresses (see F5), counter events off.
 - **Changed model:** every register reset is made synchronous (`env/template.sv`), while the chip's are asynchronous (`posedge clk or negedge resetn`).
 - **Smaller models:** H11 runs on a 4 × 8 copy of the 64 × 32 mesh, because the full size crashes the tools. At that size the drive and check-enable registers don't exist (`SFRCNT(LC/32)` is 0), so they are free inputs, held still after setup. H5, H7 and H10 check one module on its own; the wires around H10 were checked by reading the code.
-- **Not rerun:** only the counter `bmc` was rerun after the bus-data fix (free bus write data and the bus window). The PDR run and the extra scenarios listed as PASS in `rrc_counter.sby` (events on, core resets at any time, short "ready") predate it.
+- **Not rerun after a fix to the setup:** until commit `6eabea0`, our model of the memory controller left the bus write data stuck at 0, so every write in the checks wrote zero. That commit made it free and added the bus-window assumption (F5). Only the 64-step H1/H2a `bmc` was rerun afterwards. Still from the old setup: the H1/H2a PDR run and covers, the extra counter scenarios (events on, core resets at any time, faster memory clock, short "ready", slow bus) and both H2b runs. H3 and H4 were written after the fix.
 - **Weak checks:** H3's read half and H4 for reads largely restate the controller's own logic (`hrdata` is forced to zero on `key_access_error`, which already includes the trust test), so they add little beyond reading `rrc.sv`.
 - **Not checked:** the data slots at `0x603E_xxxx`, where the seed lives, have no property; H3 and H4 cover key slots (`0x603F_xxxx`) only.
 - **Could improve:** full-length proofs for H1–H4, the full-size mesh, and a fix in Xous for F1.
