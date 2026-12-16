@@ -1,13 +1,13 @@
 # H1 and H2 on the RRAM controller (rrc.sv). Tasks and results (baochip-1x 750f0e8):
-#   bmc        - bounded check from reset                          PASS, 64 steps (rerun with free bus write data and the bus window)
+#   bmc        - bounded check from reset                          PASS, 64 steps
 #   prove      - unbounded proof by k-induction                    UNKNOWN (induction step needs helper facts)
-#   pdr        - unbounded proof by IC3/PDR                        no failure through 378 frames, did not converge
-#   cover      - reach the covers, so the checks are not vacuous   all reached (steps 25, 41, 44)
-#   events     - bmc with event-driven counter updates on          PASS, 64 steps
+#   pdr        - unbounded proof by IC3/PDR                        no failure through 581 frames, stopped after 45 min
+#   cover      - reach the covers, so the checks are not vacuous   all reached (steps 10, 25, 41)
+#   events     - bmc with event-driven counter updates on          FAIL H2a, step 12
 #   corereset  - bmc with core resets at any time                  PASS, 64 steps
 #   fastclock  - bmc with any RRAM clock divider, not only 7       FAIL H2a, step 18
 #   shortready - bmc with a one-RRAM-clock "data ready" pulse      PASS, 64 steps
-#   slowbus    - pdr with bus clock enables further apart than     FAIL H2a, step 113
+#   slowbus    - pdr with bus clock enables further apart than     FAIL H2a, step 71
 #                4 controller clocks
 [tasks]
 bmc main

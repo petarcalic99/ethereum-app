@@ -1,4 +1,5 @@
-# H9 on the TRNG status registers (crypto_top/rtl/trng.sv). Tasks and results (baochip-1x 750f0e8):
+# H9 on the TRNG status registers (crypto_top/rtl/trng.sv). Tasks and results (baochip-1x 750f0e8),
+# with the chip's own asynchronous resets:
 #   bmc   - bounded check                                     PASS, 20 steps
 #   pdr   - unbounded proof by IC3/PDR                        PASS (proven for all steps)
 #   cover - reach the cover, so the check is not vacuous      reached (step 9)
@@ -29,7 +30,7 @@ setundef -undriven -anyseq
 prep -top trng
 
 [files]
-incdir/template.sv env/template.sv
+incdir/template.sv baochip-1x/rtl/ips/incdir/template.sv
 baochip-1x/rtl/modules/common/rtl/amba_interface_def.sv
 baochip-1x/rtl/modules/amba/rtl/apb_sfr.sv
 baochip-1x/rtl/modules/common/rtl/gnrl_sramc_pkg.sv
