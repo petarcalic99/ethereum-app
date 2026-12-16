@@ -22,6 +22,11 @@ fi
 have=$(git -C baochip-1x rev-parse --short=7 HEAD)
 [ "$have" = "$RTL_COMMIT" ] || echo "warning: baochip-1x is at $have, checks were written for $RTL_COMMIT" >&2
 
+# The F6/F7 fix, checked by the 'fixed' tasks of rrc_acl.sby and rrc_data.sby.
+if [ ! -e env/rrc_fixed.sv ] || [ env/rrc_fix.patch -nt env/rrc_fixed.sv ]; then
+    patch -s -o env/rrc_fixed.sv baochip-1x/rtl/modules/rrc/rtl/rrc.sv env/rrc_fix.patch
+fi
+
 sby_file=${1:-rrc_counter.sby}
 shift || true
 sby -f "$sby_file" "$@"

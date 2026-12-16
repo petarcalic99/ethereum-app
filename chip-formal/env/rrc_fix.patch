@@ -1,0 +1,54 @@
+# F6/F7 fix for rrc.sv (baochip-1x 750f0e8), checked by the 'fixed' tasks of rrc_acl.sby and rrc_data.sby.
+# run.sh applies it to make env/rrc_fixed.sv.
+--- a/baochip-1x/rtl/modules/rrc/rtl/rrc.sv
++++ b/env/rrc_fixed.sv
+@@ -352,17 +352,20 @@
+     bit keysel_ahb, datasel_ahb, ahb_read_acram;
+     bit ahb_array_trans;
+ 
++    bit cmd_user_write_dis, cmd_user_read_dis;   // FIX: moved up
+     localparam PM_KEY_REGION = 16'h603F;
+     localparam PM_DATA_REGION = 16'h603E;
+ 
+     assign rramcfg_vld = (hwaddr_reg[31:14] == {16'h603D, 2'b11});
+ 
+     `theregfull(clktop, sysresetn, acram_wrbuf, '0) <= trc_dout_ready_sdone & ( brfsm == 4 ) ? {trc_dout_s1[127:0],trc_dout_s0[127:0]} :        //initial from bistread
+-                                                        rram_write_run & rramcfg_vld ? ahb_wr_buf : acram_wrbuf;                                //ahb write configuration rram-acram region
++                                                        rram_write_run & rramcfg_vld & !cmd_user_write_dis & !acram_wrbusy ? ahb_wr_buf : acram_wrbuf;   // FIX: only an allowed rule write, never during an update
+ 
+     `theregfull(clktop, sysresetn, acram_wrbusy, '0) <= acram_wrbusy_pre;
++    bit [8:0] acram_wrrow;   // FIX: latch the config row with the command; a pipelined next transfer may change haddr_reg
++    `theregfull(clktop, sysresetn, acram_wrrow, '0) <= rram_write_run & rramcfg_vld & !cmd_user_write_dis & !acram_wrbusy ? hwaddr_reg[13:5] : acram_wrrow;
+     assign acram_wrbusy_pre = ( acram_idx == 2'b11 ) ? 1'b0 :
+-                                                            trc_dout_ready_sdone & ( brfsm == 4 ) | (rram_write_run & rramcfg_vld) ? 1'b1 : acram_wrbusy;
++                                                            trc_dout_ready_sdone & ( brfsm == 4 ) | (rram_write_run & rramcfg_vld & !cmd_user_write_dis) ? 1'b1 : acram_wrbusy;   // FIX: only an allowed rule write
+ 
+     `theregfull(clktop, sysresetn, acram_rdbusy, '0) <= acram_rdbusy_pre;
+     assign acram_rdbusy_pre = ahb_read_acram ? 1'b1 :
+@@ -390,7 +393,7 @@
+     assign acram_cs = (!acram_wrbusy) & (!acram_rdbusy_pre);                    //low active
+     assign acram_wr = !acram_wrbusy;
+     assign acram_addr = ( brfsm == 4 ) ? {bridx_acv,acram_idx} :
+-                            acram_wrbusy ? {haddr_reg[13:5],acram_idx} :        //write acram, when bist read initial and amba write configure to rram.
++                            acram_wrbusy ? {acram_wrrow,acram_idx} :            // FIX: the row the allowed command addressed, latched
+                             ahb_read_acram ? ahbarray.haddr[16:6] :
+                             acram_rdbusy ? haddr_reg[16:6] : 11'h0;             //read acram, when axi access data/key region, look-up-table for access control.
+     assign acram_clk_en = acram_wrbusy | acram_rdbusy_pre;                      //fix write clock generation
+@@ -443,7 +446,7 @@
+     bit [7:0] coreuser_in, userid_k, userid_d;
+     bit [7:0] keytype_in, keytype_k, keytype_d;
+     bit pri_op, sec_op, inst_op, data_op;
+-    bit cmd_user_write_dis, cmd_user_read_dis;
++    // (declared earlier in this copy, above the ACRAM write logic that now uses it)
+ //  bit user_access_control_error;
+ 
+     bit core_rd_dis_k, core_wr_dis_k, sce_wr_dis_k, sce_rd_dis_k;
+@@ -579,7 +582,7 @@
+     assign rram_load_run = ahb_array_write_reg & rrccr[1] & (ahbarray.hwdata == PM_RRAM_LOAD);
+     assign rram_write_run = ahb_array_write_reg & rrccr[1] & (ahbarray.hwdata == PM_RRAM_WRITE);
+ 
+-    assign ahbarray.hready = ( rrcfsm == 0 ) & (!suicide_reg);
++    assign ahbarray.hready = ( rrcfsm == 0 ) & (!suicide_reg) & (!ahb_array_write_reg) & (!acram_wrbusy);   // FIX: no new transfer until a write command is decided, nor while the rule table is being written (its look-up would be skipped)
+     assign ahbarray.hresp = 2'h0;
+     assign ahbarray.hruser = hauser_reg;        // no need for sce special respond, deleted.
+ 

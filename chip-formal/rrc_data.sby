@@ -1,0 +1,73 @@
+# H13 on the data slots (0x603E_xxxx, where the keystore keeps the seed), with the rule table modelled
+# (env/acram_model.sv), right after boot, clean bus (props/rrc_clean_bus.sv). Tasks and results (750f0e8):
+#   bmc         - H13 (refused read gives zeros; locked slot never stored to)   FAIL h13_locked_slot_not_stored, step 10 (finding F7)
+#   write_bmc   - H13 for the commit command alone                              FAIL h13_locked_slot_not_committed, step 10
+#   cover       - reach the covers, so the checks are not vacuous               all reached (steps 7, 12, 30)
+#   fixed_bmc   - H13 on the fixed code (env/rrc_fix.patch)                     PASS, 40 steps
+#   fixed_cover - covers on the fixed code                                      all reached (steps 7, 12, 30)
+[tasks]
+bmc clean chip
+write_bmc clean chip
+cover clean chip
+fixed_bmc clean fixed
+fixed_cover clean fixed
+
+[options]
+bmc: mode bmc
+bmc: depth 40
+write_bmc: mode bmc
+write_bmc: depth 40
+fixed_bmc: mode bmc
+fixed_bmc: depth 40
+fixed_cover: mode cover
+fixed_cover: depth 60
+cover: mode cover
+cover: depth 60
+multiclock on
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+plugin -i slang
+bmc: read_slang -DACRAM_MODEL -DCLEAN_BUS --single-unit --allow-toplevel-iface-ports -Iincdir --top rrc axi_pkg.sv daric_cfg_pkg.sv gnrl_sramc_pkg.sv amba_interface_def.sv jtag_interface_def.sv nvrcfgs.sv cms_patched.sv rrc_pkg.sv ahb_sfr.sv amba_components.sv gnrl_sync.sv clock_cells_formal.sv ram_1rw_s.sv stubs_rrc.sv acram_model.sv unit_imports.sv rrc.sv rrc_env.sv rrc_clean_bus.sv rrc_data_props.sv bind_data.sv
+fixed_bmc: read_slang -DACRAM_MODEL -DCLEAN_BUS --single-unit --allow-toplevel-iface-ports -Iincdir --top rrc axi_pkg.sv daric_cfg_pkg.sv gnrl_sramc_pkg.sv amba_interface_def.sv jtag_interface_def.sv nvrcfgs.sv cms_patched.sv rrc_pkg.sv ahb_sfr.sv amba_components.sv gnrl_sync.sv clock_cells_formal.sv ram_1rw_s.sv stubs_rrc.sv acram_model.sv unit_imports.sv rrc_fixed.sv rrc_env.sv rrc_clean_bus.sv rrc_data_props.sv bind_data.sv
+fixed_cover: read_slang -DACRAM_MODEL -DCLEAN_BUS --single-unit --allow-toplevel-iface-ports -Iincdir --top rrc axi_pkg.sv daric_cfg_pkg.sv gnrl_sramc_pkg.sv amba_interface_def.sv jtag_interface_def.sv nvrcfgs.sv cms_patched.sv rrc_pkg.sv ahb_sfr.sv amba_components.sv gnrl_sync.sv clock_cells_formal.sv ram_1rw_s.sv stubs_rrc.sv acram_model.sv unit_imports.sv rrc_fixed.sv rrc_env.sv rrc_clean_bus.sv rrc_data_props.sv bind_data.sv
+cover: read_slang -DACRAM_MODEL -DCLEAN_BUS --single-unit --allow-toplevel-iface-ports -Iincdir --top rrc axi_pkg.sv daric_cfg_pkg.sv gnrl_sramc_pkg.sv amba_interface_def.sv jtag_interface_def.sv nvrcfgs.sv cms_patched.sv rrc_pkg.sv ahb_sfr.sv amba_components.sv gnrl_sync.sv clock_cells_formal.sv ram_1rw_s.sv stubs_rrc.sv acram_model.sv unit_imports.sv rrc.sv rrc_env.sv rrc_clean_bus.sv rrc_data_props.sv bind_data.sv
+write_bmc: read_slang -DACRAM_MODEL -DCLEAN_BUS -DWRITE_ONLY --single-unit --allow-toplevel-iface-ports -Iincdir --top rrc axi_pkg.sv daric_cfg_pkg.sv gnrl_sramc_pkg.sv amba_interface_def.sv jtag_interface_def.sv nvrcfgs.sv cms_patched.sv rrc_pkg.sv ahb_sfr.sv amba_components.sv gnrl_sync.sv clock_cells_formal.sv ram_1rw_s.sv stubs_rrc.sv acram_model.sv unit_imports.sv rrc.sv rrc_env.sv rrc_clean_bus.sv rrc_data_props.sv bind_data.sv
+hierarchy -top rrc
+# Post-boot start: the boot loader and the rule registers it loaded have free start values.
+setattr -unset init w:brfsm w:brdone w:bridx_org w:bridx_acv w:brdatreg w:brfsm_reg
+proc
+# slang flattens the design; the env and property FFs clocked by u_*.gclk move to the global clock (every model step).
+formalff -clk2ff w:*.gclk %co1:+[CLK] w:*.gclk %d
+setattr -unset replaced_by_gclk w:*.gclk
+connect -set u_env.gclk 1'b0
+clean: connect -set u_bus.gclk 1'b0
+setundef -undriven -anyseq
+prep -top rrc
+
+[files]
+incdir/template.sv env/template.sv
+baochip-1x/rtl/ips/axi-master/src/axi_pkg.sv
+baochip-1x/rtl/asic_top/rtl/daric_cfg_pkg.sv
+baochip-1x/rtl/modules/common/rtl/gnrl_sramc_pkg.sv
+baochip-1x/rtl/modules/common/rtl/amba_interface_def.sv
+baochip-1x/rtl/modules/common/rtl/jtag_interface_def.sv
+baochip-1x/rtl/modules/sysctrl/rtl/nvrcfgs.sv
+env/cms_patched.sv
+baochip-1x/rtl/modules/rrc/rtl/rrc_pkg.sv
+baochip-1x/rtl/modules/amba/rtl/ahb_sfr.sv
+baochip-1x/rtl/modules/amba/rtl/amba_components.sv
+baochip-1x/rtl/modules/common/rtl/gnrl_sync.sv
+env/clock_cells_formal.sv
+baochip-1x/rtl/modules/bio_bdma/rtl/ram_1rw_s.sv
+env/stubs_rrc.sv
+env/acram_model.sv
+env/unit_imports.sv
+props/rrc_env.sv
+props/rrc_clean_bus.sv
+chip: baochip-1x/rtl/modules/rrc/rtl/rrc.sv
+fixed: env/rrc_fixed.sv
+props/rrc_data_props.sv
+props/bind_data.sv
